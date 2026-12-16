@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Affiliate Video Studio</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="brand">
+        <span class="dot" id="status-dot"></span>
+        <span>Affiliate Video Studio</span>
+      </div>
+      <span class="badge" id="status-badge">Checking...</span>
+    </div>
+
+    <div class="card">
+      <div class="label">1. โหมด Offer Page (Shopee Affiliate)</div>
+      <button id="btn-fetch-offer" class="btn primary">Fetch สินค้าหน้านี้เข้าแอป</button>
+      <p class="hint">เปิดหน้า affiliate.shopee.co.th/offer/product_offer แล้วกดปุ่มนี้</p>
+    </div>
+
+    <div class="card">
+      <div class="label">2. วางลิงก์ Affiliate ด่วน (Manual Mode)</div>
+      <input type="text" id="manual-url" placeholder="https://s.shopee.co.th/..." />
+      <button id="btn-send-link" class="btn secondary">ส่งเข้า Studio (Auto Pipeline)</button>
+    </div>
+
+    <div class="footer">
+      <button id="btn-open-studio" class="link-btn">เปิด Local Dashboard (localhost:3000)</button>
+      <button id="btn-reconnect" class="link-btn">Reconnect</button>
+    </div>
+
+    <div id="popup-msg" class="msg"></div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

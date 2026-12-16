@@ -1,0 +1,2947 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Clapperboard,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
+  Film,
+  FolderOutput,
+  Globe,
+  Image as ImageIcon,
+  Link2,
+  Loader2,
+  Mic,
+  MicOff,
+  Music,
+  Pin,
+  PinOff,
+  Play,
+  Plus,
+  RefreshCw,
+  Save,
+  Scissors,
+  Settings,
+  Sparkles,
+  Star,
+  Trash2,
+  Upload,
+  Video,
+  Volume2,
+  Wand2,
+} from "lucide-react";
+
+import QuotaModal from "@/components/QuotaModal";
+import SettingsModal from "@/components/SettingsModal";
+import TypographyStyler from "@/components/TypographyStyler";
+import {
+  API_BASE,
+  QuotaError,
+  WS_BASE,
+  deleteBgm,
+  exportProjectPack,
+  generateFromCustomScript,
+  generateKeyframes,
+  generateShotVideos,
+  generateSingleShotVideo,
+  generateTTS,
+  getAppSettings,
+  getExtensionStatus,
+  getProject,
+  listBgm,
+  listFonts,
+  listTtsVoices,
+  listVideoTiers,
+  prepareTtsScript,
+  regenerateShot,
+  renderProjectVideo,
+  resolveMediaUrl,
+  resumeCaptchaJob,
+  runFullPhase2,
+  runProjectDirector,
+  runProjectResearch,
+  setHeroAsset,
+  submitManualFallback,
+  toggleAssetPin,
+  updateAppSettings,
+  updateProject,
+  updateProjectSrt,
+  uploadBgm,
+  uploadReferenceAsset,
+  uploadShotKeyframe,
+  uploadShotVideo,
+} from "@/lib/api";
+import type {
+  AppSettings,
+  BgmItem,
+  ExportPackResult,
+  ExtensionJob,
+  FontItem,
+  ProductAsset,
+  Project,
+  RenderVideoResult,
+  StoryboardShot,
+  TTSSentenceItem,
+  TTSVoiceItem,
+  TextStyleConfig,
+  VideoBudgetTier,
+} from "@/lib/types";
+
+const VISUAL_PRESETS = [
+  "Hand-held Showcase (POV มือถือจับหมุนโชว์สินค้า)",
+  "Lifestyle Usage Demo (สาธิตการใช้งานจริง)",
+  "ASMR Unboxing & Texture (แกะกล่องโชว์ผิวสัมผัส)",
+  "Full Review Showcase (รีวิวเน้นจุดขายและสเปก)",
+];
+
+export default function StudioProjectPage() {
+  const params = useParams();
+  const projectId = Number(params.id);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [project, setProject] = useState<Project | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [progressStep, setProgressStep] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [hideProjectError, setHideProjectError] = useState(false);
+  const [captchaJob, setCaptchaJob] = useState<ExtensionJob | null>(null);
+
+  // Editable studio settings
+  const [affiliateLink, setAffiliateLink] = useState("");
+  const [audioMode, setAudioMode] = useState("auto");
+  const [visualPreset, setVisualPreset] = useState(VISUAL_PRESETS[3]);
+  const [customScript, setCustomScript] = useState("");
+
+  // Storyboard tabs & editable state
+  const [activeBoardTab, setActiveBoardTab] = useState<"3shot" | "multishot">("3shot");
+  const [shots3, setShots3] = useState<StoryboardShot[]>([]);
+  const [shotsMulti, setShotsMulti] = useState<StoryboardShot[]>([]);
+  const [showSafeZone, setShowSafeZone] = useState<boolean>(true);
+  const [uploadingShotKey, setUploadingShotKey] = useState<string | null>(null);
+  const [regeneratingShotKey, setRegeneratingShotKey] = useState<string | null>(null);
+  const [videoTiers, setVideoTiers] = useState<VideoBudgetTier[]>([]);
+  const [selectedVideoTier, setSelectedVideoTier] = useState<string>("veo_fast");
+  const [videoGenScope, setVideoGenScope] = useState<
+    "hybrid_hook_demo" | "all_missing" | "all_force"
+  >("hybrid_hook_demo");
+  const [generatingVideoShotKey, setGeneratingVideoShotKey] = useState<string | null>(null);
+
+  // Phase 3: Thai TTS + SRT + Export
+  const [ttsMode, setTtsMode] = useState<"3shot" | "multishot" | "custom">("3shot");
+  const [ttsVoice, setTtsVoice] = useState("google-th-female");
+  const [ttsRate, setTtsRate] = useState("+10%");
+  const [ttsVoices, setTtsVoices] = useState<TTSVoiceItem[]>([]);
+  const [ttsSentences, setTtsSentences] = useState<TTSSentenceItem[]>([]);
+  const [ttsScriptPreparedMode, setTtsScriptPreparedMode] = useState<string | null>(null);
+  const [ttsNotice, setTtsNotice] = useState<string | null>(null);
+  const [srtDraft, setSrtDraft] = useState("");
+  const [audioBust, setAudioBust] = useState<number>(Date.now());
+  const [exportResult, setExportResult] = useState<ExportPackResult | null>(null);
+
+  // Phase 4: Shot Videos, BGM & Auto Video Assembler
+  const [uploadingVideoKey, setUploadingVideoKey] = useState<string | null>(null);
+  const [shotPreviewMode, setShotPreviewMode] = useState<Record<string, "video" | "image">>({});
+  const [bgmList, setBgmList] = useState<BgmItem[]>([]);
+  const [selectedBgm, setSelectedBgm] = useState<string>("");
+  const [bgmVolume, setBgmVolume] = useState<number>(0.18);
+  const [includeHeadline, setIncludeHeadline] = useState<boolean>(true);
+  const [headlinePosition, setHeadlinePosition] = useState<"top" | "bottom_mid">("top");
+  const [includeSubtitles, setIncludeSubtitles] = useState<boolean>(true);
+  const [includeVoiceover, setIncludeVoiceover] = useState<boolean>(true);
+  const [keepOriginalAudio, setKeepOriginalAudio] = useState<boolean>(false);
+  const [renderResult, setRenderResult] = useState<RenderVideoResult | null>(null);
+  const [videoBust, setVideoBust] = useState<number>(Date.now());
+  const [fontsList, setFontsList] = useState<FontItem[]>([]);
+  const [headlineStyle, setHeadlineStyle] = useState<TextStyleConfig>({
+    font_family: "Kanit",
+    font_size: 66,
+    text_color: "#FACC15",
+    outline_color: "#000000",
+    bg_color: "#000000",
+    use_box: false,
+    outline_width: 6,
+    shadow_depth: 3,
+    alignment: 8,
+    margin_v: 310,
+  });
+  const [subtitleStyle, setSubtitleStyle] = useState<TextStyleConfig>({
+    font_family: "Kanit",
+    font_size: 52,
+    text_color: "#FFFFFF",
+    outline_color: "#000000",
+    bg_color: "#000000",
+    use_box: false,
+    outline_width: 5,
+    shadow_depth: 2,
+    alignment: 2,
+    margin_v: 510,
+  });
+
+  // Settings & Quota Modal state
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [quotaModal, setQuotaModal] = useState<{ open: boolean; detail: string }>({
+    open: false,
+    detail: "",
+  });
+  const [pendingRetry, setPendingRetry] = useState<
+    "full_phase2" | "research" | "director" | "custom_script" | "keyframes"
+  >("full_phase2");
+
+  // Manual Fallback form (when CAPTCHA blocks scraping)
+  const [showFallback, setShowFallback] = useState(false);
+  const [fbTitle, setFbTitle] = useState("");
+  const [fbPrice, setFbPrice] = useState("");
+  const [fbDesc, setFbDesc] = useState("");
+  const [fbImagesText, setFbImagesText] = useState("");
+
+  const syncStateFromProject = useCallback((data: Project) => {
+    setProject(data);
+    setAffiliateLink(data.affiliate_link || "");
+    setAudioMode(data.audio_mode || "auto");
+    setVisualPreset(data.visual_preset || VISUAL_PRESETS[3]);
+    setCustomScript(data.custom_script || "");
+    setShots3(Array.isArray(data.storyboard_3shot) ? data.storyboard_3shot : []);
+    setShotsMulti(Array.isArray(data.storyboard_multishot) ? data.storyboard_multishot : []);
+    setSrtDraft(data.srt_content || "");
+    if (data.status === "captcha_blocked") {
+      setShowFallback(true);
+    }
+  }, []);
+
+  const loadProject = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const data = await getProject(projectId);
+      syncStateFromProject(data);
+
+      const ext = await getExtensionStatus();
+      const matched = ext.captcha_blocked_jobs.find((j) => j.project_id === projectId) || null;
+      setCaptchaJob(matched);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "ไม่พบโปรเจกต์");
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId, syncStateFromProject]);
+
+  useEffect(() => {
+    loadProject();
+    getAppSettings()
+      .then((s) => {
+        setAppSettings(s);
+        if (s.video_budget_tier) setSelectedVideoTier(s.video_budget_tier);
+      })
+      .catch(() => {});
+    listBgm().then(setBgmList).catch(() => {});
+    listFonts().then(setFontsList).catch(() => {});
+    listTtsVoices().then(setTtsVoices).catch(() => {});
+    listVideoTiers().then(setVideoTiers).catch(() => {});
+  }, [loadProject]);
+
+  // Real-time WebSocket updates for this project
+  useEffect(() => {
+    let closed = false;
+    const ws = new WebSocket(`${WS_BASE}/ws/dashboard`);
+    ws.onmessage = (evt) => {
+      if (closed) return;
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.event === "project_quota_blocked" && msg.project?.id === projectId) {
+          setPendingRetry("full_phase2");
+          setQuotaModal({
+            open: true,
+            detail: msg.detail || msg.project?.error_message || "",
+          });
+        }
+        if (msg.job?.project_id === projectId || msg.project?.id === projectId) {
+          loadProject();
+        }
+      } catch {}
+    };
+    return () => {
+      closed = true;
+      ws.close();
+    };
+  }, [projectId, loadProject]);
+
+  const sortedAssets: ProductAsset[] = useMemo(() => {
+    if (!project) return [];
+    const list =
+      project.assets.length > 0 ? project.assets : project.product?.assets || [];
+    return [...list]
+      .filter((a) => a.source_type !== "generated_keyframe")
+      .sort((a, b) => {
+        if (a.is_hero !== b.is_hero) return a.is_hero ? -1 : 1;
+        if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+        return (b.clarity_score ?? 0) - (a.clarity_score ?? 0);
+      });
+  }, [project]);
+
+  async function saveSettingsQuiet(): Promise<void> {
+    if (!project) return;
+    await updateProject(project.id, {
+      affiliate_link: affiliateLink,
+      audio_mode: audioMode,
+      visual_preset: visualPreset,
+      custom_script: customScript,
+      storyboard_3shot: shots3.length > 0 ? shots3 : undefined,
+      storyboard_multishot: shotsMulti.length > 0 ? shotsMulti : undefined,
+    });
+  }
+
+  async function handleSaveSettings() {
+    if (!project) return;
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      const updated = await updateProject(project.id, {
+        affiliate_link: affiliateLink,
+        audio_mode: audioMode,
+        visual_preset: visualPreset,
+        custom_script: customScript,
+        storyboard_3shot: shots3.length > 0 ? shots3 : undefined,
+        storyboard_multishot: shotsMulti.length > 0 ? shotsMulti : undefined,
+      });
+      syncStateFromProject(updated);
+      setToast("บันทึกการตั้งค่าและ Storyboard แล้ว");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleRunFullPhase2(forcePromptOnly = false) {
+    if (!project) {
+      setErrorMsg("ยังไม่พบข้อมูลโปรเจกต์ กรุณารีเฟรชหน้าเว็บ");
+      return;
+    }
+    setBusyAction("full_phase2");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    try {
+      setProgressStep("ขั้นตอน 1/3: กำลังบันทึกการตั้งค่าโปรเจกต์...");
+      await saveSettingsQuiet();
+      setProgressStep(
+        forcePromptOnly || appSettings?.execution_mode === "prompt_only"
+          ? "ขั้นตอน 2/3: กำลังสรุปข้อมูลสินค้าจาก Shopee และเตรียมภาพอ้างอิง → ขั้นตอน 3/3: สร้างบทและ Prompt (Prompt-Only Mode)..."
+          : "ขั้นตอน 2/3: กำลังรัน Gemini Research (Search Grounding) + Vision คัดแยกมุมภาพ → ขั้นตอน 3/3: สร้างบท 3-Shot & Multi-Shot..."
+      );
+      const updated = await runFullPhase2(project.id, forcePromptOnly);
+      syncStateFromProject(updated);
+      setToast("AI Research, คัดภาพ Hero และสร้าง Storyboard ทั้ง 2 แบบเสร็จสมบูรณ์!");
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("full_phase2");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "Phase 2 ล้มเหลว");
+      }
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleRunResearch(forcePromptOnly = false) {
+    if (!project) {
+      setErrorMsg("ยังไม่พบข้อมูลโปรเจกต์ กรุณารีเฟรชหน้าเว็บ");
+      return;
+    }
+    setBusyAction("research");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    try {
+      setProgressStep("ขั้นตอน 1/2: กำลังบันทึกการตั้งค่า...");
+      await saveSettingsQuiet();
+      setProgressStep(
+        "ขั้นตอน 2/2: กำลังรัน Gemini Research + Vision คัดแยกมุมภาพสินค้า (อาจใช้เวลา 10–30 วินาที)..."
+      );
+      const updated = await runProjectResearch(project.id, forcePromptOnly);
+      syncStateFromProject(updated);
+      setToast("วิจัยสินค้าและจัดอันดับภาพสินค้าด้วย Gemini Vision สำเร็จ!");
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("research");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "Research ล้มเหลว");
+      }
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleRunDirector() {
+    if (!project) {
+      setErrorMsg("ยังไม่พบข้อมูลโปรเจกต์ กรุณารีเฟรชหน้าเว็บ");
+      return;
+    }
+    setBusyAction("director");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    try {
+      setProgressStep("ขั้นตอน 1/2: กำลังบันทึกโหมดเสียงและสไตล์คลิป...");
+      await saveSettingsQuiet();
+      setProgressStep(
+        "ขั้นตอน 2/2: กำลังวิเคราะห์เสียงพากย์และเขียน Storyboard 3-Shot + Multi-Shot..."
+      );
+      const updated = await runProjectDirector(project.id);
+      syncStateFromProject(updated);
+      setToast("วิเคราะห์เสียงและสร้าง Storyboard 3-Shot + Multi-Shot สำเร็จ!");
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("director");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "Director Engine ล้มเหลว");
+      }
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleCustomScriptGenerate() {
+    if (!project) {
+      setErrorMsg("ยังไม่พบข้อมูลโปรเจกต์ กรุณารีเฟรชหน้าเว็บ");
+      return;
+    }
+    if (!customScript.trim()) {
+      setErrorMsg("กรุณาพิมพ์หรือวางบทภาษาไทยในช่อง Custom Script ก่อนกดสร้าง Prompt");
+      return;
+    }
+    setBusyAction("custom_script");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    try {
+      setProgressStep("ขั้นตอน 1/2: กำลังบันทึกบทภาษาไทย...");
+      await saveSettingsQuiet();
+      setProgressStep(
+        "ขั้นตอน 2/2: กำลังแตกฉากจาก Custom Script เป็น 3-Shot & Multi-Shot พร้อม Prompt..."
+      );
+      const updated = await generateFromCustomScript(project.id, customScript);
+      syncStateFromProject(updated);
+      setToast("แตกฉาก 3-Shot และ Multi-Shot พร้อม Prompt จากบทของคุณสำเร็จ!");
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("custom_script");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "สร้าง Prompt จากบทไม่สำเร็จ");
+      }
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleSwitchToPromptOnly() {
+    try {
+      const updatedCfg = await updateAppSettings({ execution_mode: "prompt_only" });
+      setAppSettings(updatedCfg);
+    } catch {}
+    setQuotaModal({ open: false, detail: "" });
+    if (pendingRetry === "keyframes") {
+      setToast("สลับเป็นโหมด Prompt-Only แล้ว — กด 'คัดลอกชุด Prompt เต็มสำหรับวางในแอป Gemini' ในแต่ละช็อตแล้วอัปโหลดภาพกลับมาได้เลย");
+      return;
+    }
+    setToast("สลับเป็นโหมดเจนเฉพาะ Prompt (ฟรี) แล้ว กำลังดำเนินการต่อ...");
+    if (pendingRetry === "research") {
+      await handleRunResearch(true);
+    } else if (pendingRetry === "director") {
+      await handleRunDirector();
+    } else if (pendingRetry === "custom_script") {
+      await handleCustomScriptGenerate();
+    } else {
+      await handleRunFullPhase2(true);
+    }
+  }
+
+  async function handleGenerateKeyframes() {
+    if (!project) return;
+    setBusyAction("keyframes");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    try {
+      await saveSettingsQuiet();
+      setProgressStep(
+        `กำลังเจนภาพ 9:16 Keyframes สำหรับแผน ${
+          activeBoardTab === "3shot" ? "3-Shot" : "Multi-Shot"
+        } พร้อมตรวจ Vision QA...`
+      );
+      const updated = await generateKeyframes(project.id, activeBoardTab);
+      syncStateFromProject(updated);
+      setToast("เจนภาพ Keyframe 9:16 และตรวจสอบ Vision QA ครบทุกช็อตแล้ว!");
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("keyframes");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "เจนภาพ Keyframe ไม่สำเร็จ");
+      }
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleRegenerateShot(shotNumber: number, qaNotes?: string | null) {
+    if (!project) return;
+    const key = `${activeBoardTab}-${shotNumber}`;
+    setRegeneratingShotKey(key);
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    try {
+      setProgressStep(`กำลัง Regenerate Shot ${shotNumber} (${activeBoardTab}) พร้อมคำแนะนำ QA...`);
+      const updated = await regenerateShot(project.id, activeBoardTab, shotNumber, qaNotes || undefined);
+      syncStateFromProject(updated);
+      setToast(`Regenerate Shot ${shotNumber} และตรวจ Vision QA ใหม่สำเร็จ!`);
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("keyframes");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "Regenerate Shot ไม่สำเร็จ");
+      }
+    } finally {
+      setRegeneratingShotKey(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleGenerateShotVideos() {
+    if (!project) return;
+    setBusyAction("generate_videos");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    const tierObj = videoTiers.find((t) => t.id === selectedVideoTier);
+    try {
+      await saveSettingsQuiet();
+      setProgressStep(
+        `กำลังเจนคลิปวิดีโอ AI (${tierObj?.label || selectedVideoTier}) สำหรับแผน ${
+          activeBoardTab === "3shot" ? "3-Shot" : "Multi-Shot"
+        } (อาจใช้เวลา 30–120 วินาที/ช็อต)...`
+      );
+      const updated = await generateShotVideos(project.id, {
+        shot_mode: activeBoardTab,
+        budget_tier: selectedVideoTier,
+        scope: videoGenScope,
+      });
+      syncStateFromProject(updated);
+      setVideoBust(Date.now());
+      setToast("เจนคลิปภาพเคลื่อนไหว AI และบันทึกเข้าแต่ละ Shot เรียบร้อยแล้ว!");
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("keyframes");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "เจนคลิปวิดีโอ AI ไม่สำเร็จ");
+      }
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleGenerateSingleShotVideo(shotNumber: number) {
+    if (!project) return;
+    const key = `${activeBoardTab}-${shotNumber}`;
+    setGeneratingVideoShotKey(key);
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    const tierObj = videoTiers.find((t) => t.id === selectedVideoTier);
+    try {
+      await saveSettingsQuiet();
+      setProgressStep(
+        `กำลังเจนคลิปวิดีโอ AI สำหรับ ${activeBoardTab} Shot ${shotNumber} (${
+          tierObj?.label || selectedVideoTier
+        })...`
+      );
+      const updated = await generateSingleShotVideo(project.id, activeBoardTab, shotNumber, {
+        budget_tier: selectedVideoTier,
+      });
+      syncStateFromProject(updated);
+      setShotPreviewMode((prev) => ({ ...prev, [key]: "video" }));
+      setVideoBust(Date.now());
+      setToast(`เจนคลิป AI สำหรับ ${activeBoardTab} Shot ${shotNumber} สำเร็จ!`);
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("keyframes");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "เจนคลิป AI ช็อตนี้ไม่สำเร็จ");
+      }
+    } finally {
+      setGeneratingVideoShotKey(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handlePrepareTTSScript() {
+    if (!project) return;
+    setBusyAction("prepare_tts");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    setTtsNotice(null);
+    try {
+      await saveSettingsQuiet();
+      const res = await prepareTtsScript(project.id, ttsMode);
+      setTtsSentences(res.sentences || []);
+      setTtsScriptPreparedMode(res.shot_mode);
+      setToast(`ดึงบทพากย์เป็นประโยคเรียบร้อย (${res.sentences.length} ประโยค) — แก้ไขการเว้นวรรคแล้วกดสร้างเสียงได้เลย`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "ดึงบทพากย์ไม่สำเร็จ");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function updateTtsSentence(idx: number, patch: Partial<TTSSentenceItem>) {
+    setTtsSentences((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+    );
+  }
+
+  function addTtsSentenceAfter(idx: number) {
+    setTtsSentences((prev) => {
+      const next = [...prev];
+      next.splice(idx + 1, 0, {
+        text: "",
+        pause_sec: 0.3,
+        shot_number: prev[idx]?.shot_number ?? null,
+      });
+      return next;
+    });
+  }
+
+  function removeTtsSentence(idx: number) {
+    setTtsSentences((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  function mergeTtsSentenceWithNext(idx: number) {
+    setTtsSentences((prev) => {
+      if (idx < 0 || idx >= prev.length - 1) return prev;
+      const curr = prev[idx];
+      const nxt = prev[idx + 1];
+      const mergedText = [curr.text.trim(), nxt.text.trim()].filter(Boolean).join(" ");
+      const next = [...prev];
+      next.splice(idx, 2, {
+        ...curr,
+        text: mergedText,
+        pause_sec: nxt.pause_sec,
+      });
+      return next;
+    });
+  }
+
+  async function handleGenerateTTS() {
+    if (!project) return;
+    const validSentences = ttsSentences
+      .map((s) => ({ ...s, text: s.text.trim() }))
+      .filter((s) => s.text.length > 0);
+    if (validSentences.length === 0) {
+      setErrorMsg("กรุณากด '1. ดึงบทพากย์มาแก้ไขเป็นประโยคๆ' ก่อน (หรือตรวจสอบว่ามีข้อความอย่างน้อย 1 ประโยค)");
+      return;
+    }
+
+    setBusyAction("tts");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    setTtsNotice(null);
+    try {
+      await saveSettingsQuiet();
+      setProgressStep(`กำลังสังเคราะห์เสียงพากย์ ${validSentences.length} ประโยค และสร้างซับไตเติ้ล .srt...`);
+      const updated = await generateTTS(project.id, {
+        shot_mode: ttsMode,
+        voice: ttsVoice,
+        rate: ttsRate,
+        sentences: validSentences,
+      });
+      syncStateFromProject(updated);
+      setAudioBust(Date.now());
+      if (updated.tts_notice) {
+        setTtsNotice(updated.tts_notice);
+      }
+      setToast("สร้างเสียงพากย์ไทย (.mp3) และซับไตเติ้ล (.srt UTF-8 BOM) เรียบร้อยแล้ว!");
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("director");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "สร้างเสียงพากย์ไม่สำเร็จ");
+      }
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleSaveSrt() {
+    if (!project) return;
+    setBusyAction("save_srt");
+    setErrorMsg(null);
+    try {
+      const updated = await updateProjectSrt(project.id, srtDraft);
+      syncStateFromProject(updated);
+      setToast("บันทึกไฟล์ซับไตเติ้ล .srt (UTF-8 with BOM) เรียบร้อยแล้ว");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "บันทึก .srt ไม่สำเร็จ");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleExportPack() {
+    if (!project) return;
+    setBusyAction("export");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    try {
+      await saveSettingsQuiet();
+      setProgressStep("กำลังรวบรวมภาพ ไฟล์เสียง ซับไตเติ้ล และ Production Sheet ลงโฟลเดอร์ Export + .zip...");
+      const res = await exportProjectPack(project.id);
+      setExportResult(res);
+      await loadProject();
+      setToast(`Export โฟลเดอร์งาน "${res.pack_name}" สำเร็จ (${res.files.length} ไฟล์)`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Export โฟลเดอร์งานไม่สำเร็จ");
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleUploadShotVideo(
+    shotMode: "3shot" | "multishot",
+    shotNumber: number,
+    file?: File
+  ) {
+    if (!file || !project) return;
+    const key = `${shotMode}-${shotNumber}`;
+    setUploadingVideoKey(key);
+    setErrorMsg(null);
+    try {
+      await uploadShotVideo(project.id, shotMode, shotNumber, file);
+      setShotPreviewMode((prev) => ({ ...prev, [key]: "video" }));
+      setVideoBust(Date.now());
+      setToast(`อัปโหลดคลิปวิดีโอ ${shotMode} Shot ${shotNumber} เรียบร้อยแล้ว`);
+      await loadProject();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "อัปโหลดคลิปวิดีโอไม่สำเร็จ");
+    } finally {
+      setUploadingVideoKey(null);
+    }
+  }
+
+  async function handleUploadBgm(file?: File) {
+    if (!file) return;
+    setBusyAction("upload_bgm");
+    setErrorMsg(null);
+    try {
+      const item = await uploadBgm(file);
+      const list = await listBgm();
+      setBgmList(list);
+      setSelectedBgm(item.filename);
+      setToast(`อัปโหลดเพลงประกอบ "${item.filename}" เข้าคลัง BGM แล้ว`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "อัปโหลดเพลง BGM ไม่สำเร็จ");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDeleteBgm(filename: string) {
+    try {
+      await deleteBgm(filename);
+      const list = await listBgm();
+      setBgmList(list);
+      if (selectedBgm === filename) setSelectedBgm("");
+      setToast(`ลบเพลง "${filename}" ออกจากคลังแล้ว`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "ลบเพลง BGM ไม่สำเร็จ");
+    }
+  }
+
+  function handleToggleIncludeVoiceover(checked: boolean) {
+    setIncludeVoiceover(checked);
+    // Auto-adjust recommended default BGM level (18% with voiceover, 45% without)
+    setBgmVolume(checked ? 0.18 : 0.45);
+  }
+
+  async function handleRenderVideo() {
+    if (!project) return;
+    setBusyAction("render_video");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    try {
+      await saveSettingsQuiet();
+      setProgressStep(
+        `กำลังตัดต่อและรวมคลิป 9:16 (FFmpeg + ASS ภาษาไทย) สำหรับแผน ${
+          activeBoardTab === "3shot" ? "3-Shot" : "Multi-Shot"
+        } โปรดรอสักครู่...`
+      );
+      const res = await renderProjectVideo(project.id, {
+        shot_mode: activeBoardTab,
+        bgm_filename: selectedBgm || null,
+        bgm_volume: bgmVolume,
+        include_headline: includeHeadline,
+        headline_position: headlinePosition,
+        include_subtitles: includeSubtitles,
+        include_voiceover: includeVoiceover,
+        keep_original_audio: keepOriginalAudio,
+        original_audio_volume: 0.25,
+        headline_style: headlineStyle,
+        subtitle_style: subtitleStyle,
+      });
+      setRenderResult(res);
+      setVideoBust(Date.now());
+      await loadProject();
+      setToast(
+        `Render คลิป ${activeBoardTab} 9:16 สำเร็จ! (${res.duration_sec} วิ • ${(
+          res.file_size_bytes /
+          (1024 * 1024)
+        ).toFixed(2)} MB)`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "ตัดต่อวิดีโอไม่สำเร็จ");
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  function getRefFilenames(): string[] {
+    const pinned = sortedAssets.filter((a) => a.is_pinned);
+    const refs = pinned.length > 0 ? pinned : sortedAssets.slice(0, 3);
+    return refs.map((a, i) => {
+      const raw = a.local_path || a.public_url || a.source_url || `ref_${i + 1}.jpg`;
+      const base = raw.split(/[/\\]/).pop() || `ref_${i + 1}.jpg`;
+      return `${a.is_hero ? "[HERO #1] " : ""}01_product_refs/${base}`;
+    });
+  }
+
+  function buildGeminiPromptBundle(shot: StoryboardShot): string {
+    const refFiles = getRefFilenames();
+    const refsText =
+      refFiles.length > 0
+        ? refFiles.join("\n  - ")
+        : "01_product_refs/ (แนบภาพมุมตรงหลักของสินค้าที่ปักหมุดไว้)";
+
+    return [
+      "=== GEMINI IMAGE GENERATION BUNDLE (9:16 VERTICAL) ===",
+      `Shot ${shot.shot_number} (${shot.shot_role}) • Duration: ${shot.duration_sec}s`,
+      "",
+      "1) แนบไฟล์ภาพสินค้าอ้างอิงจากโฟลเดอร์ 01_product_refs/ คู่กับ Prompt นี้:",
+      `  - ${refsText}`,
+      "",
+      "2) Prompt สำหรับวางในแอป Gemini:",
+      "Generate a photorealistic 9:16 vertical commercial image using the attached reference product photo(s).",
+      "CRITICAL FIDELITY RULE: Preserve exact product shape, proportions, color, logo, typography, and label text from the attached reference images without distortion, warping, or hallucinated characters.",
+      "SAFE ZONE RULE: Frame the main product clearly inside the center / upper-middle 9:16 Safe Zone, keeping the bottom 22% clear for Thai subtitles and the right 15% edge clear for TikTok/Reels icons.",
+      "",
+      `Scene & Composition Prompt: ${shot.image_prompt_en}`,
+      shot.on_screen_text_th
+        ? `Context (On-screen Thai text to leave room for, do NOT bake distorted text): "${shot.on_screen_text_th}"`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  async function handleUploadShotImage(
+    shotMode: "3shot" | "multishot",
+    shotNumber: number,
+    file?: File
+  ) {
+    if (!file || !project) return;
+    const key = `${shotMode}-${shotNumber}`;
+    setUploadingShotKey(key);
+    setErrorMsg(null);
+    try {
+      await uploadShotKeyframe(project.id, shotMode, shotNumber, file);
+      setToast(`อัปโหลดภาพสำหรับ ${shotMode} Shot ${shotNumber} เรียบร้อยแล้ว`);
+      await loadProject();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "อัปโหลดภาพช็อตไม่สำเร็จ");
+    } finally {
+      setUploadingShotKey(null);
+    }
+  }
+
+  async function handleTogglePin(asset: ProductAsset) {
+    try {
+      await toggleAssetPin(asset.id, !asset.is_pinned);
+      await loadProject();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "อัปเดตหมุดไม่สำเร็จ");
+    }
+  }
+
+  async function handleSetHero(asset: ProductAsset) {
+    try {
+      await setHeroAsset(asset.id);
+      setToast("ตั้งภาพนี้เป็น Front Hero Shot อันดับ 1 แล้ว");
+      await loadProject();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "ตั้ง Hero Shot ไม่สำเร็จ");
+    }
+  }
+
+  async function handleUploadImage(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !project) return;
+    setBusyAction("upload");
+    try {
+      await uploadReferenceAsset(project.id, file);
+      setToast("อัปโหลดภาพอ้างอิงเพิ่มเรียบร้อยแล้ว");
+      await loadProject();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "อัปโหลดไม่สำเร็จ");
+    } finally {
+      setBusyAction(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function handleManualFallbackSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!project) return;
+    setSaving(true);
+    try {
+      const urls = fbImagesText
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const updated = await submitManualFallback(project.id, {
+        affiliate_link: affiliateLink || project.affiliate_link || undefined,
+        title: fbTitle || undefined,
+        price: fbPrice ? parseFloat(fbPrice) : undefined,
+        description: fbDesc || undefined,
+        gallery_images: urls,
+      });
+      syncStateFromProject(updated);
+      setShowFallback(false);
+      setToast("อัปเดตข้อมูลสินค้าแบบ Manual สำเร็จ");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "เกิดข้อผิดพลาด");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleResumeCaptcha() {
+    if (!captchaJob) return;
+    try {
+      await resumeCaptchaJob(captchaJob.job_id);
+      setToast("ส่งคำสั่ง Resume ไปยัง Chrome Extension แล้ว...");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Resume ไม่สำเร็จ");
+    }
+  }
+
+  function updateShotField(
+    mode: "3shot" | "multishot",
+    index: number,
+    field: keyof StoryboardShot,
+    value: string | number
+  ) {
+    const setter = mode === "3shot" ? setShots3 : setShotsMulti;
+    setter((prev) =>
+      prev.map((s, idx) => (idx === index ? { ...s, [field]: value } : s))
+    );
+  }
+
+  function copyText(text: string, label: string) {
+    navigator.clipboard.writeText(text);
+    setToast(`คัดลอก ${label} แล้ว`);
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#070b14] text-slate-400">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin" /> กำลังโหลด Production Studio...
+      </div>
+    );
+  }
+
+  if (!project) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#070b14] text-slate-300">
+        <p>ไม่พบโปรเจกต์ที่ต้องการ</p>
+        <Link href="/" className="text-sm text-orange-400 underline">
+          กลับหน้า Dashboard
+        </Link>
+      </div>
+    );
+  }
+
+  const product = project.product;
+  const research = project.research_summary;
+  const activeShots = activeBoardTab === "3shot" ? shots3 : shotsMulti;
+  const isPipelineBusy =
+    busyAction !== null ||
+    project.status === "researching" ||
+    project.status === "scripting";
+
+  return (
+    <div className="min-h-screen bg-[#070b14] text-slate-100">
+      {/* Top Studio Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1120]/95 px-6 py-4 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Dashboard
+            </Link>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="max-w-xl truncate text-base font-bold text-white">
+                  {project.name}
+                </h1>
+                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-orange-300">
+                  {project.status}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                Project #{project.id} • {project.entry_mode === "manual_link" ? "Manual Link" : "Offer Fetch"} •{" "}
+                {project.auto_pipeline_mode === "auto" ? "Auto Pipeline" : "Custom Script Mode"}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-orange-500/50 hover:text-orange-300"
+            >
+              <Settings className="h-3.5 w-3.5 text-orange-400" />
+              ตั้งค่า API
+              {appSettings && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                    appSettings.execution_mode === "prompt_only"
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : appSettings.execution_mode === "full_auto"
+                      ? "bg-purple-500/20 text-purple-300"
+                      : "bg-sky-500/20 text-sky-300"
+                  }`}
+                >
+                  {appSettings.execution_mode === "prompt_only"
+                    ? "Prompt-Only"
+                    : appSettings.execution_mode === "full_auto"
+                    ? "Full Auto"
+                    : "Auto"}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => handleRunResearch(false)}
+              disabled={isPipelineBusy}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50"
+            >
+              {busyAction === "research" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Globe className="h-3.5 w-3.5 text-sky-400" />
+              )}
+              1. วิจัย + คัดภาพ
+            </button>
+
+            <button
+              onClick={handleRunDirector}
+              disabled={isPipelineBusy}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-purple-500/50 hover:text-purple-300 disabled:opacity-50"
+            >
+              {busyAction === "director" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Clapperboard className="h-3.5 w-3.5 text-purple-400" />
+              )}
+              2. เขียนบท + Prompt
+            </button>
+
+            <button
+              onClick={() => handleRunFullPhase2(false)}
+              disabled={isPipelineBusy}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-orange-500/20 hover:brightness-110 disabled:opacity-50"
+            >
+              {busyAction === "full_phase2" || project.status === "researching" || project.status === "scripting" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              รัน Phase 2 ทั้งหมด
+            </button>
+
+            <button
+              onClick={handleSaveSettings}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/50 bg-emerald-600/20 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-600/30 disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+              บันทึก
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl space-y-6 px-6 py-6">
+        {/* Notifications & Errors (Sticky HUD so always visible regardless of scroll position) */}
+        {(toast || errorMsg || (!hideProjectError && project.error_message) || progressStep || project.status === "researching" || project.status === "scripting") && (
+          <div className="sticky top-[76px] z-20 space-y-2">
+            {(progressStep || project.status === "researching" || project.status === "scripting") && (
+              <div className="flex items-center gap-3 rounded-2xl border border-orange-500/60 bg-[#1a130b]/95 px-4 py-3.5 shadow-xl backdrop-blur-md">
+                <Loader2 className="h-5 w-5 shrink-0 animate-spin text-orange-400" />
+                <div>
+                  <h3 className="text-xs font-bold text-orange-200">
+                    {progressStep ||
+                      (project.status === "researching"
+                        ? "กำลังรัน Gemini Research + Vision คัดแยกมุมภาพสินค้า..."
+                        : "กำลังรัน Director Engine วิเคราะห์เสียงพากย์และเขียน Storyboard 3-Shot + Multi-Shot...")}
+                  </h3>
+                  <p className="text-[11px] text-orange-300/80">
+                    โปรดรอสักครู่ ระบบกำลังประมวลผลกับ Gemini API...
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {(errorMsg || (!hideProjectError && project.error_message)) && (
+              <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-rose-500 bg-rose-950/95 px-4 py-3.5 text-xs text-rose-100 shadow-2xl backdrop-blur-md">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                  <div className="space-y-1">
+                    <div className="font-bold text-rose-200">เกิดข้อผิดพลาดในการทำงาน</div>
+                    <div className="break-words text-rose-100">
+                      {errorMsg || project.error_message}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="rounded-lg bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/30"
+                  >
+                    เปิดตั้งค่า API / โมเดล
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setHideProjectError(true);
+                    }}
+                    className="rounded-lg border border-rose-500/40 px-2.5 py-1 text-[11px] text-rose-300 hover:text-white"
+                  >
+                    ปิด
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {toast && (
+              <div className="flex items-center justify-between rounded-xl border border-emerald-500/40 bg-emerald-950/90 px-4 py-2.5 text-xs text-emerald-200 shadow-lg backdrop-blur-md">
+                <span>{toast}</span>
+                <button onClick={() => setToast(null)} className="text-emerald-400 hover:text-white">
+                  ปิด
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Scraping in Progress */}
+        {project.status === "scraping" && (
+          <div className="flex items-center gap-3 rounded-2xl border border-sky-500/30 bg-sky-950/20 p-5">
+            <Loader2 className="h-5 w-5 animate-spin text-sky-400" />
+            <div>
+              <h3 className="text-sm font-semibold text-white">
+                Chrome Extension กำลังเปิดลิงก์และดึงข้อมูลสินค้าในแท็บเบื้องหลัง...
+              </h3>
+              <p className="text-xs text-slate-400">
+                รอ Redirect ไปหน้าสินค้าจริง ดึงรูปความละเอียดสูงทุกมุม และปิดแท็บอัตโนมัติ
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* CAPTCHA Fallback */}
+        {project.status === "captcha_blocked" && (
+          <div className="rounded-2xl border border-amber-500/40 bg-amber-950/20 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 h-5 w-5 text-amber-400" />
+                <div>
+                  <h3 className="text-sm font-semibold text-amber-200">
+                    Shopee ติดหน้ายืนยันตัวตน (CAPTCHA)
+                  </h3>
+                  <p className="text-xs text-amber-300/80">
+                    แท็บ Chrome ถูกเปิดสลับขึ้นมาให้คุณเลื่อนแก้ CAPTCHA แล้ว เมื่อแก้เสร็จกด Resume ได้เลย
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                {captchaJob && (
+                  <button
+                    onClick={handleResumeCaptcha}
+                    className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                  >
+                    แก้ CAPTCHA แล้ว Resume
+                  </button>
+                )}
+                <button
+                  onClick={() => setShowFallback((v) => !v)}
+                  className="rounded-lg border border-amber-500/40 px-3 py-1.5 text-xs font-medium text-amber-200"
+                >
+                  {showFallback ? "ซ่อน Manual Fallback" : "กรอกข้อมูลเอง (Manual Fallback)"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showFallback && (
+          <form
+            onSubmit={handleManualFallbackSubmit}
+            className="space-y-3 rounded-2xl border border-slate-700 bg-[#0f172a] p-5"
+          >
+            <h3 className="text-sm font-semibold text-white">Manual Fallback — วางข้อมูลสินค้าเอง</h3>
+            <div className="grid gap-3 md:grid-cols-2">
+              <input
+                type="text"
+                placeholder="ชื่อสินค้า"
+                value={fbTitle}
+                onChange={(e) => setFbTitle(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="number"
+                placeholder="ราคา (THB)"
+                value={fbPrice}
+                onChange={(e) => setFbPrice(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <textarea
+              rows={3}
+              placeholder="รายละเอียด / สเปกสินค้า"
+              value={fbDesc}
+              onChange={(e) => setFbDesc(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white"
+            />
+            <textarea
+              rows={3}
+              placeholder="URL รูปสินค้า (1 URL ต่อบรรทัด)"
+              value={fbImagesText}
+              onChange={(e) => setFbImagesText(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white"
+            />
+            <button
+              type="submit"
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+            >
+              บันทึกข้อมูลสินค้า
+            </button>
+          </form>
+        )}
+
+        {/* Top Grid: Product Info + Visual Audit Assets (Left 2 cols) & Director Controls (Right 1 col) */}
+        <div className="grid gap-6 lg:grid-cols-3">
+          {/* Left 2 Columns */}
+          <div className="space-y-6 lg:col-span-2">
+            {/* Affiliate Link & Product Summary */}
+            <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                  <Link2 className="h-4 w-4 text-orange-400" />
+                  ข้อมูลสินค้าและลิงก์ Affiliate
+                </h2>
+                {product?.product_url && (
+                  <a
+                    href={product.product_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs text-sky-400 hover:underline"
+                  >
+                    เปิดหน้าสินค้าจริง <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={affiliateLink}
+                  onChange={(e) => setAffiliateLink(e.target.value)}
+                  placeholder="https://s.shopee.co.th/..."
+                  className="flex-1 rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-emerald-300"
+                />
+                <button
+                  type="button"
+                  onClick={() => copyText(affiliateLink, "Affiliate Link")}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:bg-slate-700"
+                >
+                  <Copy className="h-3.5 w-3.5" /> คัดลอก
+                </button>
+              </div>
+
+              {product && (
+                <div className="grid gap-3 rounded-xl border border-slate-800 bg-[#0b1120] p-4 text-xs sm:grid-cols-4">
+                  <div>
+                    <div className="text-slate-400">Item ID</div>
+                    <div className="mt-0.5 font-mono text-white">{product.item_id}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">Shop ID</div>
+                    <div className="mt-0.5 font-mono text-white">{product.shop_id || "-"}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">ราคา</div>
+                    <div className="mt-0.5 font-semibold text-amber-300">
+                      {product.price_text || (product.price != null ? `฿${product.price}` : "-")}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">ภาพอ้างอิงที่ปักหมุด</div>
+                    <div className="mt-0.5 font-semibold text-emerald-300">
+                      {sortedAssets.filter((a) => a.is_pinned).length} / {sortedAssets.length} รูป
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Visual Audit & Reference Asset Selector */}
+            <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                    <ImageIcon className="h-4 w-4 text-sky-400" />
+                    ภาพอ้างอิงสินค้า &amp; Gemini Vision Audit ({sortedAssets.length} รูป)
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    ระบบจัดอันดับภาพคลีนและคัดแยกป้ายโปรโมชั่น/กรอบแดง Shopee ให้อัตโนมัติ (สามารถปักหมุด/ตั้งภาพ Hero #1 เองได้)
+                  </p>
+                </div>
+
+                <div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleUploadImage}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={busyAction === "upload"}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/50"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    อัปโหลดภาพคลีนเพิ่ม
+                  </button>
+                </div>
+              </div>
+
+              {sortedAssets.length > 0 ? (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                  {sortedAssets.map((asset) => {
+                    const src = resolveMediaUrl(asset.public_url || asset.source_url);
+                    const isCluttered = asset.qa_status === "warning";
+                    return (
+                      <div
+                        key={asset.id}
+                        className={`flex flex-col justify-between overflow-hidden rounded-xl border bg-[#070b14] transition ${
+                          asset.is_hero
+                            ? "border-orange-500 ring-1 ring-orange-500/40"
+                            : asset.is_pinned
+                            ? "border-emerald-500/40"
+                            : "border-slate-800 opacity-75"
+                        }`}
+                      >
+                        <div className="relative">
+                          {src && (
+                            <img
+                              src={src}
+                              alt={`Asset ${asset.id}`}
+                              className="aspect-square w-full object-cover"
+                            />
+                          )}
+                          {asset.is_hero && (
+                            <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                              <Star className="h-2.5 w-2.5 fill-current" /> Hero #1
+                            </span>
+                          )}
+                          {asset.clarity_score != null && (
+                            <span
+                              className={`absolute right-2 top-2 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                isCluttered
+                                  ? "bg-rose-950/90 text-rose-300"
+                                  : "bg-slate-950/85 text-emerald-300"
+                              }`}
+                            >
+                              {asset.clarity_score}/10
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="space-y-2 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                            <span className="font-semibold text-slate-200">
+                              {asset.angle_type || asset.source_type}
+                            </span>
+                            {isCluttered && (
+                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
+                                มีป้าย/รก
+                              </span>
+                            )}
+                          </div>
+                          {asset.qa_notes && (
+                            <p className="line-clamp-2 text-[10px] leading-snug text-slate-400">
+                              {asset.qa_notes}
+                            </p>
+                          )}
+                          <div className="flex items-center gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePin(asset)}
+                              className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium ${
+                                asset.is_pinned
+                                  ? "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                              }`}
+                            >
+                              {asset.is_pinned ? (
+                                <>
+                                  <Pin className="h-3 w-3" /> ปักหมุดแล้ว
+                                </>
+                              ) : (
+                                <>
+                                  <PinOff className="h-3 w-3" /> ปักหมุดใช้
+                                </>
+                              )}
+                            </button>
+                            {!asset.is_hero && (
+                              <button
+                                type="button"
+                                onClick={() => handleSetHero(asset)}
+                                title="ตั้งเป็น Front Hero #1"
+                                className="rounded-lg border border-slate-700 px-2 py-1 text-[10px] text-orange-300 hover:border-orange-500"
+                              >
+                                Hero
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-slate-700 py-10 text-center text-xs text-slate-500">
+                  ยังไม่มีรูปสินค้า — อัปโหลดรูปภาพเพิ่มหรือดึงจาก Extension ได้เลย
+                </div>
+              )}
+            </div>
+
+            {/* Gemini Research Summary */}
+            <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                  <Globe className="h-4 w-4 text-emerald-400" />
+                  ผลการวิจัยสินค้า (Gemini + Google Search Grounding)
+                </h2>
+                {research?.product_category && (
+                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] text-emerald-300">
+                    {research.product_category}
+                  </span>
+                )}
+              </div>
+
+              {research ? (
+                <div className="grid gap-4 md:grid-cols-2 text-xs">
+                  <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-3.5 space-y-1.5">
+                    <div className="font-semibold text-orange-300">จุดขายหลัก (Key Selling Points)</div>
+                    <ul className="list-disc space-y-1 pl-4 text-slate-300">
+                      {(research.key_selling_points || []).map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-3.5 space-y-1.5">
+                    <div className="font-semibold text-rose-300">ปัญหาผู้ใช้จริง (Pain Points)</div>
+                    <ul className="list-disc space-y-1 pl-4 text-slate-300">
+                      {(research.user_pain_points || []).map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-3.5 space-y-1.5">
+                    <div className="font-semibold text-sky-300">สเปกและรีวิวผู้ใช้จริง</div>
+                    <ul className="list-disc space-y-1 pl-4 text-slate-300">
+                      {(research.verified_specs || []).slice(0, 4).map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                      {(research.real_user_review_insights || []).slice(0, 3).map((item, idx) => (
+                        <li key={`r-${idx}`} className="text-slate-400">
+                          {item}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-3.5 space-y-2">
+                    <div className="font-semibold text-purple-300">ไอเดีย Hook &amp; กลุ่มเป้าหมาย</div>
+                    {research.target_audience && (
+                      <p className="text-slate-400">กลุ่มเป้าหมาย: {research.target_audience}</p>
+                    )}
+                    <ul className="list-disc space-y-1 pl-4 text-slate-300">
+                      {(research.suggested_hooks_th || []).map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {(research.caption_th || (research.sources && research.sources.length > 0)) && (
+                    <div className="md:col-span-2 rounded-xl border border-slate-800 bg-[#0b1120] p-3.5 space-y-2">
+                      {research.caption_th && (
+                        <div>
+                          <span className="font-semibold text-emerald-300">แคปชันแนะนำ: </span>
+                          <span className="text-slate-200">{research.caption_th}</span>
+                          {research.hashtags && research.hashtags.length > 0 && (
+                            <div className="mt-1 text-sky-400">{research.hashtags.join(" ")}</div>
+                          )}
+                        </div>
+                      )}
+                      {research.sources && research.sources.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+                          <span className="text-slate-400">แหล่งอ้างอิง Search:</span>
+                          {research.sources.slice(0, 5).map((s, i) => (
+                            <a
+                              key={i}
+                              href={s.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 text-sky-300 hover:underline"
+                            >
+                              {s.title} <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-slate-700 py-8 text-center text-xs text-slate-500">
+                  ยังไม่มีผลวิจัยสินค้า — กดปุ่ม <strong>&ldquo;1. วิจัย + คัดภาพ&rdquo;</strong> หรือ <strong>&ldquo;รัน Phase 2 ทั้งหมด&rdquo;</strong> ด้านบน
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Column: Voiceover Suitability, Controls, Custom Script */}
+          <div className="space-y-5">
+            {/* Voiceover Suitability Recommendation */}
+            <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-3">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                {project.voiceover_recommendation === "no_voiceover" ? (
+                  <MicOff className="h-4 w-4 text-sky-400" />
+                ) : (
+                  <Mic className="h-4 w-4 text-orange-400" />
+                )}
+                วิเคราะห์ความเหมาะสมเสียงพากย์
+              </h2>
+
+              {project.voiceover_recommendation ? (
+                <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-3.5 space-y-1.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        project.voiceover_recommendation === "with_voiceover"
+                          ? "bg-orange-500/20 text-orange-300"
+                          : "bg-sky-500/20 text-sky-300"
+                      }`}
+                    >
+                      {project.voiceover_recommendation === "with_voiceover"
+                        ? "AI แนะนำ: ควรมีเสียงพากย์ไทย"
+                        : "AI แนะนำ: ไม่ต้องมีเสียงพากย์ (Visual/ASMR)"}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed text-slate-300">
+                    {project.voiceover_reason}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  เมื่อรัน Director Engine ระบบจะประเมินให้อัตโนมัติว่าสินค้านี้เหมาะกับการพากย์หรือโชว์ภาพแบบ Visual/ASMR
+                </p>
+              )}
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  สลับโหมดเสียงพากย์ (3-Way Toggle)
+                </label>
+                <div className="grid gap-2">
+                  {[
+                    { value: "auto", label: "ให้ AI แนะนำ (Auto)" },
+                    { value: "with_voiceover", label: "บังคับมีเสียงพากย์" },
+                    { value: "no_voiceover", label: "บังคับไม่มีเสียงพากย์ (Visual/ASMR)" },
+                  ].map((opt) => (
+                    <label
+                      key={opt.value}
+                      className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-xs ${
+                        audioMode === opt.value
+                          ? "border-orange-500/60 bg-orange-500/10 text-white"
+                          : "border-slate-800 bg-[#0b1120] text-slate-300"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="audio_mode"
+                        checked={audioMode === opt.value}
+                        onChange={() => setAudioMode(opt.value)}
+                        className="accent-orange-500"
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  สไตล์คลิป (Visual Preset)
+                </label>
+                <select
+                  value={visualPreset}
+                  onChange={(e) => setVisualPreset(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2.5 text-xs text-white focus:border-orange-500 focus:outline-none"
+                >
+                  {VISUAL_PRESETS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Custom Script Mode (BYO Script) */}
+            <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                  <Wand2 className="h-4 w-4 text-sky-400" />
+                  Custom Script Mode (พิมพ์บทเอง)
+                </h2>
+                <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-300">
+                  BYO Script
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                พิมพ์หรือวางบทพูดภาษาไทยของคุณเอง ระบบจะแตกเป็นฉาก 3-Shot และ Multi-Shot พร้อม Prompt เจนภาพ &amp; วิดีโอให้ทันที
+              </p>
+              <textarea
+                rows={7}
+                value={customScript}
+                onChange={(e) => setCustomScript(e.target.value)}
+                placeholder="ตัวอย่าง:&#10;ใครที่เจอปัญหาสายชาร์จพันกันในกระเป๋า ต้องดูตัวนี้เลย...&#10;รุ่นนี้เป็นหัวพับได้ ชาร์จเร็ว 65W ตัวเดียวจบ...&#10;กดดูโปรในตะกร้ามุมซ้ายล่างได้เลย!"
+                className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2.5 text-xs leading-relaxed text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleCustomScriptGenerate}
+                disabled={isPipelineBusy}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50"
+              >
+                {busyAction === "custom_script" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Play className="h-4 w-4" />
+                )}
+                สร้าง Prompt และแตกฉากจากบทนี้
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Dual Storyboard Viewer & Editor */}
+        <section className="rounded-2xl border border-slate-800 bg-[#0f172a] p-6 space-y-5">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-bold text-white">
+                <Film className="h-5 w-5 text-orange-400" />
+                Storyboard &amp; Video Motion Prompts (9:16 Safe Zone)
+              </h2>
+              <p className="text-xs text-slate-400">
+                สร้างพร้อมกัน 2 รูปแบบ ทั้งแบบจบไว 3-Shot และแบบละเอียด 5–8 ช็อต แก้ไขข้อความและคัดลอก Prompt ไปใช้ใน Veo / Gemini / Kling ได้ทันที
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-slate-700 bg-[#070b14] p-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveBoardTab("3shot")}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    activeBoardTab === "3shot"
+                      ? "bg-orange-500 text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  แบบจบไว 3-Shot ({shots3.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveBoardTab("multishot")}
+                  className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    activeBoardTab === "multishot"
+                      ? "bg-orange-500 text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  แบบละเอียด Multi-Shot ({shotsMulti.length})
+                </button>
+              </div>
+
+              {activeShots.length > 0 && (
+                <>
+                  {appSettings?.execution_mode !== "prompt_only" && (
+                    <button
+                      type="button"
+                      onClick={handleGenerateKeyframes}
+                      disabled={isPipelineBusy}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                    >
+                      {busyAction === "keyframes" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      เจนภาพ Keyframe ทั้งหมด
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowSafeZone((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium ${
+                      showSafeZone
+                        ? "border-sky-500/50 bg-sky-500/15 text-sky-300"
+                        : "border-slate-700 bg-slate-900 text-slate-400"
+                    }`}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Safe Zone 9:16
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveSettings}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    บันทึกการแก้ไข Storyboard
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {appSettings?.execution_mode === "prompt_only" && (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 px-4 py-2.5 text-xs text-emerald-200">
+              <strong>Prompt-Only Mode เปิดใช้งานอยู่:</strong> กดปุ่ม{" "}
+              <strong>&ldquo;คัดลอกชุด Prompt เต็มสำหรับวางในแอป Gemini&rdquo;</strong> ในแต่ละช็อตแล้วแนบภาพสินค้าที่ปักหมุดไว้
+              จากนั้นอัปโหลดภาพ 9:16 หรือไฟล์วิดีโอ `.mp4` ที่เจนเองกลับเข้ามาในช็อตนั้นเพื่อดูพรีวิว Safe Zone และตัดต่อ/Export ได้เลย
+            </div>
+          )}
+
+          {/* Budget-aware AI Video Production Bar (Optional, keeps Manual Upload 100% intact) */}
+          {activeShots.length > 0 && (() => {
+            const activeTier = videoTiers.find((t) => t.id === selectedVideoTier) || videoTiers[0];
+            const existingVidNums = new Set(
+              project.assets
+                .filter((a) => a.source_type === "shot_video" && a.shot_mode === activeBoardTab)
+                .map((a) => a.shot_number)
+            );
+            const targetShots = activeShots.filter((s, idx) => {
+              if (videoGenScope === "hybrid_hook_demo") {
+                return idx < 2 && !existingVidNums.has(s.shot_number);
+              }
+              if (videoGenScope === "all_missing") {
+                return !existingVidNums.has(s.shot_number);
+              }
+              return true;
+            });
+            const estThb = activeTier
+              ? Math.round(
+                  targetShots.reduce(
+                    (sum, s) =>
+                      sum + Math.max(4, Math.min(8, Number(s.duration_sec) || 5)) * activeTier.est_usd_per_sec * 34,
+                    0
+                  )
+                )
+              : 0;
+            const missingRequiredKey =
+              activeTier?.requires_key_type === "fal_api_key"
+                ? !appSettings?.has_fal_key
+                : !appSettings?.has_api_key;
+
+            return (
+              <div className="rounded-xl border border-amber-500/30 bg-[#0b1120] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                      <Film className="h-4 w-4" />
+                      เจนคลิปภาพเคลื่อนไหว AI อัตโนมัติ (เลือกตามงบประมาณ • หรือก๊อป Prompt ไปเจนเองฟรีด้านล่าง)
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      นำภาพ Keyframe 9:16 + video_motion_prompt_en ไปสร้างเป็นคลิปขยับจริง และยังอัปโหลดคลิปที่ทำเองมาใส่ทับทีละช็อตได้ตลอด
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-200">
+                    ประมาณการงบ: ~{estThb} บาท ({targetShots.length} ช็อต)
+                  </div>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-12">
+                  <div className="md:col-span-5">
+                    <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                      1. ระดับงบประมาณ / โมเดล AI Video
+                    </label>
+                    <select
+                      value={selectedVideoTier}
+                      onChange={(e) => setSelectedVideoTier(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                    >
+                      {videoTiers.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label} (~{t.est_thb_per_5s}฿/5วิ)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-4">
+                    <label className="mb-1 block text-[11px] font-medium text-slate-300">
+                      2. ขอบเขตการเจน (คุมงบ)
+                    </label>
+                    <select
+                      value={videoGenScope}
+                      onChange={(e) =>
+                        setVideoGenScope(
+                          e.target.value as "hybrid_hook_demo" | "all_missing" | "all_force"
+                        )
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                    >
+                      <option value="hybrid_hook_demo">
+                        ประหยัดงบ ~50%: เจนเฉพาะ Shot 1–2 (Hybrid)
+                      </option>
+                      <option value="all_missing">
+                        เจนทุกช็อตที่ยังไม่มีคลิป (ไม่ทับคลิปที่อัปโหลดเอง)
+                      </option>
+                      <option value="all_force">
+                        Full Auto: เจนใหม่ทับทุกช็อตในแผน
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-end md:col-span-3">
+                    {appSettings?.execution_mode === "prompt_only" ? (
+                      <button
+                        type="button"
+                        onClick={() => setSettingsOpen(true)}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        เปิดใช้โหมด Auto ในตั้งค่า
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleGenerateShotVideos}
+                        disabled={isPipelineBusy || targetShots.length === 0}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-2 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-50"
+                      >
+                        {busyAction === "generate_videos" ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Video className="h-4 w-4" />
+                        )}
+                        เจนคลิป AI ({targetShots.length} ช็อต)
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>{activeTier?.description}</span>
+                  {missingRequiredKey && (
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true)}
+                      className="font-semibold text-amber-300 underline hover:text-amber-200"
+                    >
+                      ยังไม่ได้ใส่ {activeTier?.requires_key_type === "fal_api_key" ? "FAL_API_KEY" : "GEMINI_API_KEY"} — คลิกเพื่อตั้งค่า
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          {activeShots.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-700 py-12 text-center text-xs text-slate-500">
+              ยังไม่มี Storyboard — กด <strong>&ldquo;รัน Phase 2 ทั้งหมด&rdquo;</strong>, <strong>&ldquo;2. เขียนบท + Prompt&rdquo;</strong> หรือใช้ <strong>Custom Script Mode</strong> ด้านบน
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {activeShots.map((shot, idx) => {
+                const shotAsset = project.assets.find(
+                  (a) =>
+                    a.source_type === "generated_keyframe" &&
+                    a.shot_mode === activeBoardTab &&
+                    a.shot_number === shot.shot_number
+                );
+                const shotVideoAsset = project.assets.find(
+                  (a) =>
+                    a.source_type === "shot_video" &&
+                    a.shot_mode === activeBoardTab &&
+                    a.shot_number === shot.shot_number
+                );
+                const shotImgSrc = shotAsset
+                  ? resolveMediaUrl(shotAsset.public_url || shotAsset.source_url)
+                  : null;
+                const shotVidSrc = shotVideoAsset
+                  ? resolveMediaUrl(shotVideoAsset.public_url || shotVideoAsset.source_url)
+                  : null;
+                const uploadKey = `${activeBoardTab}-${shot.shot_number}`;
+                const activePreview =
+                  shotPreviewMode[uploadKey] || (shotVidSrc ? "video" : "image");
+                const isQaWarning = shotAsset?.qa_status === "warning";
+                const isRegening = regeneratingShotKey === uploadKey;
+
+                return (
+                <div
+                  key={`${activeBoardTab}-${shot.shot_number}-${idx}`}
+                  className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-800 bg-[#0b1120] p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-lg bg-orange-500/20 px-2.5 py-1 text-xs font-bold text-orange-300">
+                        Shot {shot.shot_number}
+                      </span>
+                      <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-200">
+                        {shot.shot_role}
+                      </span>
+                      {shotAsset && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            isQaWarning
+                              ? "bg-amber-500/20 text-amber-300"
+                              : "bg-emerald-500/20 text-emerald-300"
+                          }`}
+                        >
+                          QA {shotAsset.clarity_score ?? "-"}/10 {isQaWarning ? "• ควรแก้" : "• ตรงปก"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 text-xs text-slate-400">
+                      <span>เวลา:</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="1"
+                        value={shot.duration_sec}
+                        onChange={(e) =>
+                          updateShotField(
+                            activeBoardTab,
+                            idx,
+                            "duration_sec",
+                            parseFloat(e.target.value) || 3
+                          )
+                        }
+                        className="w-14 rounded border border-slate-700 bg-[#070b14] px-1.5 py-0.5 text-center text-xs text-white"
+                      />
+                      <span>วิ</span>
+                    </div>
+                  </div>
+
+                  {/* Vision QA Warning Banner */}
+                  {isQaWarning && shotAsset?.qa_notes && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-200">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <span>{shotAsset.qa_notes}</span>
+                    </div>
+                  )}
+
+                  {/* Keyframe Actions: Copy Gemini Bundle, Upload Manual Keyframe, Regenerate Shot */}
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-[#070b14] p-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(
+                          buildGeminiPromptBundle(shot),
+                          `ชุด Prompt เต็มสำหรับวางในแอป Gemini (Shot ${shot.shot_number})`
+                        )
+                      }
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:brightness-110"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      คัดลอกชุด Prompt เต็มสำหรับวางในแอป Gemini
+                    </button>
+
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-sky-500/50 hover:text-sky-300">
+                      {uploadingShotKey === uploadKey ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}
+                      อัปโหลดภาพ Keyframe เอง
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          handleUploadShotImage(activeBoardTab, shot.shot_number, f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20">
+                      {uploadingVideoKey === uploadKey ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Video className="h-3.5 w-3.5" />
+                      )}
+                      อัปโหลดคลิปวิดีโอ (.mp4 / .mov)
+                      <input
+                        type="file"
+                        accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          handleUploadShotVideo(activeBoardTab, shot.shot_number, f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+
+                    {appSettings?.execution_mode !== "prompt_only" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleRegenerateShot(shot.shot_number, shotAsset?.qa_notes)}
+                          disabled={isPipelineBusy || isRegening}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+                        >
+                          {isRegening ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          )}
+                          Regenerate Shot
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleGenerateSingleShotVideo(shot.shot_number)}
+                          disabled={isPipelineBusy || generatingVideoShotKey === uploadKey}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-orange-500/50 bg-orange-500/15 px-3 py-1.5 text-[11px] font-semibold text-orange-200 hover:bg-orange-500/25 disabled:opacity-50"
+                        >
+                          {generatingVideoShotKey === uploadKey ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Film className="h-3.5 w-3.5" />
+                          )}
+                          เจนคลิป AI ช็อตนี้
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {/* 9:16 Shot Preview (Video or Keyframe Image) with Safe Zone Overlay */}
+                  {(shotVidSrc || shotImgSrc) && (
+                    <div className="flex flex-col items-center gap-2 rounded-xl border border-slate-800 bg-[#05080f] p-3">
+                      {shotVidSrc && shotImgSrc && (
+                        <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShotPreviewMode((prev) => ({ ...prev, [uploadKey]: "video" }))
+                            }
+                            className={`rounded-md px-2.5 py-1 font-semibold ${
+                              activePreview === "video"
+                                ? "bg-amber-500 text-slate-950"
+                                : "text-slate-300"
+                            }`}
+                          >
+                            ดูวิดีโอ
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShotPreviewMode((prev) => ({ ...prev, [uploadKey]: "image" }))
+                            }
+                            className={`rounded-md px-2.5 py-1 font-semibold ${
+                              activePreview === "image"
+                                ? "bg-sky-500 text-white"
+                                : "text-slate-300"
+                            }`}
+                          >
+                            ดูภาพนิ่ง
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="relative aspect-[9/16] w-52 overflow-hidden rounded-lg border border-slate-700 bg-black">
+                        {activePreview === "video" && shotVidSrc ? (
+                          <video
+                            key={`${shotVidSrc}-${videoBust}`}
+                            src={`${shotVidSrc}?t=${videoBust}`}
+                            controls
+                            playsInline
+                            loop
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          shotImgSrc && (
+                            <img
+                              src={shotImgSrc}
+                              alt={`Shot ${shot.shot_number} Preview`}
+                              className="h-full w-full object-cover"
+                            />
+                          )
+                        )}
+                        {showSafeZone && (
+                          <div className="pointer-events-none absolute inset-0">
+                            {/* Top 15% */}
+                            <div className="absolute inset-x-0 top-0 flex h-[15%] items-center justify-center border-b border-dashed border-amber-400/70 bg-amber-500/15 text-[9px] font-semibold text-amber-200">
+                              Top UI 15%
+                            </div>
+                            {/* Right 18% */}
+                            <div className="absolute bottom-[25%] right-0 top-[15%] flex w-[18%] items-center justify-center border-l border-dashed border-rose-400/70 bg-rose-500/15 text-[8px] font-semibold text-rose-200 [writing-mode:vertical-rl]">
+                              Icons 18%
+                            </div>
+                            {/* Bottom 25% */}
+                            <div className="absolute inset-x-0 bottom-0 flex h-[25%] items-center justify-center border-t border-dashed border-rose-400/80 bg-rose-500/25 text-[9px] font-semibold text-rose-100">
+                              Caption / ตะกร้า 25%
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      {shotVidSrc && activePreview === "video" && (
+                        <span className="text-[10px] text-amber-300/90">
+                          คลิปวิดีโอพร้อมตัดต่อ ({activeBoardTab} Shot {shot.shot_number})
+                        </span>
+                      )}
+                      {shotAsset?.qa_notes && !isQaWarning && activePreview === "image" && (
+                        <span className="text-[10px] text-emerald-300/80">{shotAsset.qa_notes}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Thai Script Line */}
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                      บทพากย์ภาษาไทย (thai_script_line)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={shot.thai_script_line}
+                      placeholder="(โหมดไม่มีเสียงพากย์ / Visual Only)"
+                      onChange={(e) =>
+                        updateShotField(activeBoardTab, idx, "thai_script_line", e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-2.5 py-1.5 text-xs text-white focus:border-orange-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* On-screen Text */}
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                      ข้อความขึ้นจอ (on_screen_text_th)
+                    </label>
+                    <input
+                      type="text"
+                      value={shot.on_screen_text_th}
+                      onChange={(e) =>
+                        updateShotField(activeBoardTab, idx, "on_screen_text_th", e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-2.5 py-1.5 text-xs font-semibold text-amber-300 focus:border-orange-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Image Prompt EN */}
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-[11px] font-medium text-sky-300">
+                        Image Keyframe Prompt (9:16 Safe Zone)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => copyText(shot.image_prompt_en, `Image Prompt Shot ${shot.shot_number}`)}
+                        className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-white"
+                      >
+                        <Copy className="h-3 w-3" /> Copy
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={shot.image_prompt_en}
+                      onChange={(e) =>
+                        updateShotField(activeBoardTab, idx, "image_prompt_en", e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-slate-200 focus:border-sky-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Video Motion Prompt EN */}
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-[11px] font-medium text-purple-300">
+                        Video Motion Prompt (Veo / Gemini / Kling)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText(shot.video_motion_prompt_en, `Video Motion Prompt Shot ${shot.shot_number}`)
+                        }
+                        className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-white"
+                      >
+                        <Copy className="h-3 w-3" /> Copy
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={shot.video_motion_prompt_en}
+                      onChange={(e) =>
+                        updateShotField(activeBoardTab, idx, "video_motion_prompt_en", e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-slate-200 focus:border-purple-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Phase 3: Thai Voiceover (2-Step Sentence Editor + Multi-Provider Voices) + SRT Subtitles */}
+        <section className="rounded-2xl border border-slate-800 bg-[#0f172a] p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-bold text-white">
+                <Volume2 className="h-5 w-5 text-emerald-400" />
+                เสียงพากย์ไทย (.mp3) &amp; ซับไตเติ้ล (.srt UTF-8 BOM)
+              </h2>
+              <p className="text-xs text-slate-400">
+                ขั้นตอนที่ 1: ดึงบทมาแก้การเว้นวรรคทีละประโยคก่อน → ขั้นตอนที่ 2: เลือกเสียงพากย์ไทยแล้วกดสร้างเสียง
+              </p>
+            </div>
+            <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-300">
+              Free &amp; AI Voices • No Freeze
+            </span>
+          </div>
+
+          {/* Step 1: Choose Source & Load Editable Sentence-by-Sentence Script */}
+          <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-4 space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="min-w-[220px] flex-1">
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  ขั้นที่ 1: เลือกแหล่งบทพากย์ที่ต้องการนำมาแก้ไข
+                </label>
+                <select
+                  value={ttsMode}
+                  onChange={(e) => setTtsMode(e.target.value as "3shot" | "multishot" | "custom")}
+                  className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="3shot">บทจาก 3-Shot</option>
+                  <option value="multishot">บทจาก Multi-Shot</option>
+                  <option value="custom">บทจาก Custom Script</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={handlePrepareTTSScript}
+                disabled={isPipelineBusy}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                {busyAction === "prepare_tts" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FileText className="h-4 w-4" />
+                )}
+                1. ดึงบทพากย์มาแก้ไขเป็นประโยคๆ
+              </button>
+            </div>
+
+            {ttsSentences.length > 0 ? (
+              <div className="space-y-2.5 pt-2 border-t border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>
+                    ตรวจพบ <strong className="text-emerald-300">{ttsSentences.length} ประโยค</strong>{" "}
+                    {ttsScriptPreparedMode ? `(จากโหมด ${ttsScriptPreparedMode})` : ""} —{" "}
+                    แก้ไขคำ/ลบเว้นวรรคที่ผิด หรือปรับจังหวะหยุดพักท้ายประโยคได้อิสระ
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => addTtsSentenceAfter(ttsSentences.length - 1)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#070b14] px-2.5 py-1 text-[11px] text-slate-200 hover:border-emerald-500/50"
+                  >
+                    <Plus className="h-3 w-3" /> เพิ่มประโยคใหม่
+                  </button>
+                </div>
+
+                <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
+                  {ttsSentences.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-[#070b14] p-2.5 sm:flex-row sm:items-start"
+                    >
+                      <div className="flex items-center gap-1.5 pt-1 sm:w-24 sm:flex-col sm:items-start">
+                        <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                          ประโยค #{idx + 1}
+                        </span>
+                        {item.shot_number && (
+                          <span className="text-[10px] text-slate-500">Shot {item.shot_number}</span>
+                        )}
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        value={item.text}
+                        onChange={(e) => updateTtsSentence(idx, { text: e.target.value })}
+                        placeholder="พิมพ์ประโยคภาษาไทย..."
+                        className="flex-1 rounded-lg border border-slate-700/80 bg-[#0b1120] px-2.5 py-1.5 text-xs leading-relaxed text-white focus:border-emerald-500 focus:outline-none"
+                      />
+
+                      <div className="flex flex-wrap items-center gap-1.5 sm:flex-col sm:items-end">
+                        <select
+                          value={String(item.pause_sec)}
+                          onChange={(e) =>
+                            updateTtsSentence(idx, { pause_sec: parseFloat(e.target.value) })
+                          }
+                          title="จังหวะหยุดหายใจหลังประโยคนี้"
+                          className="rounded-lg border border-slate-700 bg-[#0b1120] px-2 py-1 text-[11px] text-slate-200 focus:border-emerald-500 focus:outline-none"
+                        >
+                          <option value="0.1">พัก 0.1s (ต่อเนื่อง)</option>
+                          <option value="0.2">พัก 0.2s (สั้น)</option>
+                          <option value="0.3">พัก 0.3s (ปกติ)</option>
+                          <option value="0.5">พัก 0.5s (เว้นจังหวะ)</option>
+                          <option value="0.8">พัก 0.8s (หยุดนาน)</option>
+                        </select>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => addTtsSentenceAfter(idx)}
+                            title="แทรกประโยคใหม่ด้านล่าง"
+                            className="rounded-md border border-slate-700 bg-[#0b1120] px-2 py-1 text-[10px] text-slate-300 hover:border-emerald-500/60"
+                          >
+                            + แทรก
+                          </button>
+                          {idx < ttsSentences.length - 1 && (
+                            <button
+                              type="button"
+                              onClick={() => mergeTtsSentenceWithNext(idx)}
+                              title="รวมกับประโยคถัดไป"
+                              className="rounded-md border border-slate-700 bg-[#0b1120] px-2 py-1 text-[10px] text-sky-300 hover:border-sky-500/60"
+                            >
+                              รวม
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removeTtsSentence(idx)}
+                            title="ลบประโยคนี้"
+                            className="rounded-md border border-slate-700 bg-[#0b1120] p-1 text-rose-400 hover:border-rose-500/60"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-slate-700/80 bg-[#070b14]/70 px-4 py-4 text-center text-xs text-slate-400">
+                กดปุ่ม <strong className="text-emerald-300">&ldquo;1. ดึงบทพากย์มาแก้ไขเป็นประโยคๆ&rdquo;</strong>{" "}
+                ด้านขวาเพื่อแตกบทพากย์ขึ้นมาให้ตรวจแก้คำและการเว้นวรรคก่อนสร้างเสียง
+              </div>
+            )}
+          </div>
+
+          {/* Step 2: Voice Selector + Speed + Generate Audio */}
+          <div className="grid gap-4 md:grid-cols-4">
+            <div className="md:col-span-2">
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                ขั้นที่ 2: เลือกเสียงพากย์ไทย ({ttsVoices.length || 15} ตัวเลือก)
+              </label>
+              <select
+                value={ttsVoice}
+                onChange={(e) => setTtsVoice(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+              >
+                {ttsVoices.length > 0 ? (
+                  <>
+                    <optgroup label="แนะนำ: เสียงหญิงไทยฟรี • เร็ว ไม่ค้าง 100%">
+                      {ttsVoices
+                        .filter((v) => v.provider === "google_free")
+                        .map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                    </optgroup>
+                    <optgroup label="Microsoft Edge Neural (ฟรี • มี Auto-Fallback)">
+                      {ttsVoices
+                        .filter((v) => v.provider === "edge_tts")
+                        .map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                    </optgroup>
+                    <optgroup label="Gemini 2.5 Flash AI Studio Voices (ใช้ Gemini API Key)">
+                      {ttsVoices
+                        .filter((v) => v.provider === "gemini_tts")
+                        .map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                    </optgroup>
+                  </>
+                ) : (
+                  <>
+                    <option value="google-th-female">Google หญิงไทย (มาตรฐาน • เร็ว ไม่ค้าง 100%)</option>
+                    <option value="google-th-female-sweet">Google หญิงไทย (โทนสดใส • เสียงสูงน่ารัก)</option>
+                    <option value="google-th-female-calm">Google หญิงไทย (โทนสุภาพ • นุ่มทุ้ม)</option>
+                    <option value="th-TH-NiwatNeural">Niwat (ชาย Edge AI • ชัดเจน เร็วมาก)</option>
+                    <option value="th-TH-PremwadeeNeural">Premwadee (หญิง Edge AI • มี Auto-Fallback)</option>
+                  </>
+                )}
+              </select>
+              {ttsVoices.find((v) => v.id === ttsVoice)?.description && (
+                <p className="mt-1 text-[10px] text-slate-400">
+                  {ttsVoices.find((v) => v.id === ttsVoice)?.description}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                ความเร็วเสียง
+              </label>
+              <select
+                value={ttsRate}
+                onChange={(e) => setTtsRate(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="+0%">+0% (ความเร็วปกติ)</option>
+                <option value="+5%">+5% (กระชับเล็กน้อย)</option>
+                <option value="+10%">+10% (แนะนำ Reels/TikTok)</option>
+                <option value="+15%">+15% (กระชับเร็ว)</option>
+              </select>
+            </div>
+
+            <div className="flex items-start pt-5">
+              <button
+                type="button"
+                onClick={handleGenerateTTS}
+                disabled={isPipelineBusy || ttsSentences.length === 0}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+              >
+                {busyAction === "tts" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Volume2 className="h-4 w-4" />
+                )}
+                2. สร้างเสียงพากย์ + .srt
+              </button>
+            </div>
+          </div>
+
+          {ttsNotice && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>{ttsNotice}</span>
+            </div>
+          )}
+
+          {/* Audio Player + Editable SRT */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-4 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-200">
+                  เครื่องเล่นเสียงพากย์ไทย (voiceover_th.mp3)
+                </span>
+                {project.audio_path && (
+                  <a
+                    href={`${resolveMediaUrl(project.audio_path)}?t=${audioBust}`}
+                    download="voiceover_th.mp3"
+                    className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                  >
+                    <Download className="h-3.5 w-3.5" /> ดาวน์โหลด MP3
+                  </a>
+                )}
+              </div>
+
+              {project.audio_path ? (
+                <audio
+                  key={`${project.audio_path}-${audioBust}`}
+                  controls
+                  src={`${resolveMediaUrl(project.audio_path)}?t=${audioBust}`}
+                  className="w-full"
+                />
+              ) : (
+                <div className="rounded-lg border border-dashed border-slate-700 py-6 text-center text-xs text-slate-500">
+                  ยังไม่มีไฟล์เสียง — กดปุ่ม &ldquo;สร้างเสียงพากย์ + .srt&rdquo; ด้านบนได้เลย
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                  <FileText className="h-3.5 w-3.5 text-sky-400" />
+                  ตัวแก้ไขซับไตเติ้ล (.srt • UTF-8 with BOM)
+                </label>
+                <button
+                  type="button"
+                  onClick={handleSaveSrt}
+                  disabled={busyAction === "save_srt" || !srtDraft}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+                >
+                  {busyAction === "save_srt" ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Save className="h-3 w-3" />
+                  )}
+                  บันทึก .srt
+                </button>
+              </div>
+              <textarea
+                rows={7}
+                value={srtDraft}
+                onChange={(e) => setSrtDraft(e.target.value)}
+                placeholder="1&#10;00:00:00,000 --> 00:00:02,200&#10;ข้อความซับไตเติ้ลภาษาไทย..."
+                className="w-full rounded-lg border border-slate-700 bg-[#070b14] p-2.5 font-mono text-[11px] leading-relaxed text-slate-200 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Phase 3: 1-Click Project Pack Export */}
+        <section className="rounded-2xl border border-orange-500/30 bg-gradient-to-br from-[#0f172a] via-[#131b31] to-[#0f172a] p-6 space-y-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-bold text-white">
+                <FolderOutput className="h-5 w-5 text-orange-400" />
+                1-Click Project Pack Export
+              </h2>
+              <p className="text-xs text-slate-400">
+                จัดเรียงภาพสินค้าอ้างอิง (`01_product_refs`), ภาพ 9:16 Keyframes (`02_keyframes_*`), เสียง + ซับไตเติ้ล (`03_audio_sub`) และ `04_production_sheet.md` พร้อมไฟล์ `.zip`
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportPack}
+                disabled={isPipelineBusy}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-500/20 hover:brightness-110 disabled:opacity-50"
+              >
+                {busyAction === "export" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FolderOutput className="h-4 w-4" />
+                )}
+                1-Click Export โฟลเดอร์งาน
+              </button>
+
+              <a
+                href={`${API_BASE}/api/projects/${project.id}/export-zip`}
+                className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-600/20 px-4 py-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-600/30"
+              >
+                <Download className="h-4 w-4" />
+                ดาวน์โหลด .zip
+              </a>
+            </div>
+          </div>
+
+          {(exportResult || project.export_dir) && (
+            <div className="rounded-xl border border-slate-800 bg-[#070b14] p-4 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-emerald-300">
+                  Path โฟลเดอร์งานในเครื่อง:
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyText(
+                      exportResult?.export_dir || project.export_dir || "",
+                      "Export Folder Path"
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                >
+                  <Copy className="h-3 w-3" /> คัดลอก Path
+                </button>
+              </div>
+              <div className="break-all font-mono text-[11px] text-amber-300">
+                {exportResult?.export_dir || project.export_dir}
+              </div>
+              {exportResult?.files && exportResult.files.length > 0 && (
+                <div className="pt-2">
+                  <div className="mb-1 text-[11px] font-medium text-slate-400">
+                    ไฟล์ที่ส่งออก ({exportResult.files.length} ไฟล์):
+                  </div>
+                  <div className="grid max-h-36 gap-1 overflow-y-auto font-mono text-[10px] text-slate-300 sm:grid-cols-2">
+                    {exportResult.files.map((f, i) => (
+                      <div key={i}>• {f}</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Phase 4: Auto Video Assembler (BGM + Switches + FFmpeg Render + 9:16 Player) */}
+        {(() => {
+          const finalAsset = project.assets.find(
+            (a) => a.source_type === "final_video" && a.shot_mode === activeBoardTab
+          );
+          const finalVideoUrl =
+            renderResult && renderResult.shot_mode === activeBoardTab
+              ? resolveMediaUrl(renderResult.public_url)
+              : finalAsset
+              ? resolveMediaUrl(finalAsset.public_url)
+              : null;
+
+          // Resolve Shot 1 background media for Live Typography Preview
+          const firstShotNum = activeShots[0]?.shot_number ?? 1;
+          const shot1Vid = project.assets.find(
+            (a) =>
+              a.source_type === "shot_video" &&
+              a.shot_mode === activeBoardTab &&
+              a.shot_number === firstShotNum
+          );
+          const shot1Kf = project.assets.find(
+            (a) =>
+              a.source_type === "generated_keyframe" &&
+              a.shot_mode === activeBoardTab &&
+              a.shot_number === firstShotNum
+          );
+          const heroRef = sortedAssets[0];
+          const previewBgVideo = shot1Vid ? resolveMediaUrl(shot1Vid.public_url) : null;
+          const previewBgImg = shot1Kf
+            ? resolveMediaUrl(shot1Kf.public_url || shot1Kf.source_url)
+            : heroRef
+            ? resolveMediaUrl(heroRef.public_url || heroRef.source_url)
+            : null;
+          const firstSrtLine = (() => {
+            const lines = (srtDraft || "")
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter((l) => l && !/^\d+$/.test(l) && !l.includes("-->"));
+            return lines[0] || activeShots[0]?.thai_script_line || "";
+          })();
+
+          return (
+            <section className="rounded-2xl border border-violet-500/40 bg-gradient-to-br from-[#0f172a] via-[#171331] to-[#0f172a] p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-base font-bold text-white">
+                    <Scissors className="h-5 w-5 text-violet-400" />
+                    ตัดต่อและรวมคลิปอัตโนมัติ (Auto Video Render — {activeBoardTab === "3shot" ? "3-Shot" : "Multi-Shot"})
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    รวมคลิปแต่ละช็อตเป็น 1080×1920 30fps (ช็อตที่ไม่มีวิดีโอจะใช้ภาพนิ่งซูมเข้าอัตโนมัติ) + ผสมเสียงพากย์ + BGM + ฝังข้อความและซับไทยด้วย FFmpeg (.ass)
+                  </p>
+                </div>
+                <span className="rounded-full bg-violet-500/20 px-3 py-1 text-[11px] font-semibold text-violet-200">
+                  Phase 4 • 9:16 H.264 Ready
+                </span>
+              </div>
+
+              {/* Live Typography & Subtitle Styler + 9:16 Live Preview */}
+              <TypographyStyler
+                fonts={fontsList}
+                headlineStyle={headlineStyle}
+                subtitleStyle={subtitleStyle}
+                onChangeHeadline={setHeadlineStyle}
+                onChangeSubtitle={setSubtitleStyle}
+                includeHeadline={includeHeadline}
+                includeSubtitles={includeSubtitles}
+                previewImageUrl={previewBgImg}
+                previewVideoUrl={previewBgVideo}
+                sampleHeadline={activeShots[0]?.on_screen_text_th}
+                sampleSubtitle={firstSrtLine}
+              />
+
+              <div className="grid gap-6 lg:grid-cols-3">
+                {/* Controls Column (2 cols) */}
+                <div className="space-y-4 lg:col-span-2">
+                  {/* BGM Library & Volume */}
+                  <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                        <Music className="h-4 w-4 text-amber-400" />
+                        คลังเพลงประกอบ (BGM — ใช้ซ้ำได้ทุกโปรเจกต์)
+                      </label>
+
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-amber-500/50 hover:text-amber-300">
+                        {busyAction === "upload_bgm" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" />
+                        )}
+                        อัปโหลดเพลง (.mp3 / .wav)
+                        <input
+                          type="file"
+                          accept=".mp3,.wav,.m4a,.aac,audio/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            handleUploadBgm(f);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={selectedBgm}
+                        onChange={(e) => setSelectedBgm(e.target.value)}
+                        className="flex-1 rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white focus:border-violet-500 focus:outline-none"
+                      >
+                        <option value="">-- ไม่ใส่เพลงประกอบ (No BGM) --</option>
+                        {bgmList.map((b) => (
+                          <option key={b.filename} value={b.filename}>
+                            {b.filename} ({(b.size_bytes / 1024).toFixed(0)} KB)
+                          </option>
+                        ))}
+                      </select>
+
+                      {selectedBgm && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBgm(selectedBgm)}
+                          title="ลบเพลงนี้ออกจากคลัง"
+                          className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2 text-rose-300 hover:bg-rose-500/20"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-3 text-xs">
+                      <span className="w-36 text-slate-300">
+                        ความดังเพลง: <strong className="text-amber-300">{Math.round(bgmVolume * 100)}%</strong>
+                      </span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        value={bgmVolume}
+                        onChange={(e) => setBgmVolume(parseFloat(e.target.value))}
+                        className="flex-1 accent-amber-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Render Switches */}
+                  <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-slate-800 bg-[#0b1120] p-4 text-xs">
+                    <div className="space-y-2">
+                      <label className="flex cursor-pointer items-center gap-2 text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={includeHeadline}
+                          onChange={(e) => setIncludeHeadline(e.target.checked)}
+                          className="accent-amber-400"
+                        />
+                        ใส่ข้อความพาดหัวสีเหลือง (on_screen_text_th)
+                      </label>
+                      {includeHeadline && (
+                        <div className="pl-6">
+                          <select
+                            value={headlinePosition}
+                            onChange={(e) => {
+                              const pos = e.target.value as "top" | "bottom_mid";
+                              setHeadlinePosition(pos);
+                              setHeadlineStyle((prev) => ({
+                                ...prev,
+                                alignment: pos === "bottom_mid" ? 2 : 8,
+                                margin_v: pos === "bottom_mid" ? 650 : 310,
+                              }));
+                            }}
+                            className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-2.5 py-1.5 text-[11px] text-amber-300"
+                          >
+                            <option value="top">ตำแหน่ง: ด้านบนใน Safe Zone</option>
+                            <option value="bottom_mid">ตำแหน่ง: กลางค่อนล่าง</option>
+                          </select>
+                        </div>
+                      )}
+                      <div className="pl-6">
+                        <span
+                          className="inline-block rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-[#FACC15]"
+                          style={{ textShadow: "0 1px 3px #000, 1px 1px 0 #000, -1px -1px 0 #000" }}
+                        >
+                          ตัวอย่างพาดหัวสีเหลือง (#FACC15 ขอบดำ)
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <label className="flex cursor-pointer items-center gap-2 text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={includeSubtitles}
+                          onChange={(e) => setIncludeSubtitles(e.target.checked)}
+                          className="accent-violet-500"
+                        />
+                        ฝังซับไตเติ้ลภาษาไทย (.srt เหนือโซนล่าง 25%)
+                      </label>
+
+                      <label className="flex cursor-pointer items-center gap-2 text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={includeVoiceover}
+                          onChange={(e) => handleToggleIncludeVoiceover(e.target.checked)}
+                          className="accent-emerald-500"
+                        />
+                        ใส่เสียงพากย์ภาษาไทย (voiceover_th.mp3)
+                      </label>
+
+                      <label className="flex cursor-pointer items-center gap-2 text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={keepOriginalAudio}
+                          onChange={(e) => setKeepOriginalAudio(e.target.checked)}
+                          className="accent-sky-500"
+                        />
+                        คงเสียงต้นฉบับจากคลิปไว้เบาๆ (ASMR / ไม่มีพากย์)
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Render Button */}
+                  <button
+                    type="button"
+                    onClick={handleRenderVideo}
+                    disabled={isPipelineBusy || activeShots.length === 0}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-purple-500/20 transition hover:brightness-110 disabled:opacity-50"
+                  >
+                    {busyAction === "render_video" ? (
+                      <>
+                        <Loader2 className="h-5 w-5 animate-spin" />
+                        กำลัง Render วิดีโอ 9:16 ด้วย FFmpeg...
+                      </>
+                    ) : (
+                      <>
+                        <Scissors className="h-5 w-5" />
+                        ตัดต่อและรวมคลิปเป็นไฟล์เดียว (Render 9:16 MP4)
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Final 9:16 Video Player & Download */}
+                <div className="flex flex-col items-center justify-center rounded-xl border border-slate-800 bg-[#05080f] p-4 space-y-3">
+                  {finalVideoUrl ? (
+                    <>
+                      <div className="relative aspect-[9/16] w-56 overflow-hidden rounded-xl border border-violet-500/50 bg-black shadow-2xl">
+                        <video
+                          key={`${finalVideoUrl}-${videoBust}`}
+                          src={`${finalVideoUrl}?t=${videoBust}`}
+                          controls
+                          playsInline
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <a
+                        href={`${API_BASE}/api/projects/${project.id}/download-video/${activeBoardTab}`}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
+                      >
+                        <Download className="h-4 w-4" />
+                        ดาวน์โหลดคลิปพร้อมโพสต์ (.mp4)
+                      </a>
+                    </>
+                  ) : (
+                    <div className="py-16 text-center text-xs text-slate-500 space-y-1">
+                      <Video className="mx-auto h-8 w-8 text-slate-600" />
+                      <p>ยังไม่มีวิดีโอที่ Render สำหรับแผนนี้</p>
+                      <p className="text-[11px]">อัปโหลดคลิปในช็อต (หรือใช้ภาพ Keyframe) แล้วกด Render</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          );
+        })()}
+      </main>
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={(cfg) => {
+          setAppSettings(cfg);
+          setToast("อัปเดต API Key & โหมดการทำงานเรียบร้อยแล้ว (มีผลทันที)");
+        }}
+      />
+
+      <QuotaModal
+        open={quotaModal.open}
+        detail={quotaModal.detail}
+        onClose={() => setQuotaModal({ open: false, detail: "" })}
+        onSwitchPromptOnly={handleSwitchToPromptOnly}
+        onOpenSettings={() => {
+          setQuotaModal({ open: false, detail: "" });
+          setSettingsOpen(true);
+        }}
+      />
+    </div>
+  );
+}

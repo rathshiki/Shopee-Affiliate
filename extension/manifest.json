@@ -1,0 +1,69 @@
+{
+  "manifest_version": 3,
+  "name": "Affiliate Video Studio — Shopee Helper",
+  "version": "1.0.0",
+  "description": "Connects your logged-in Shopee Thailand & Affiliate session to your local Affiliate Video Studio.",
+  "permissions": [
+    "tabs",
+    "activeTab",
+    "scripting",
+    "storage",
+    "alarms",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://affiliate.shopee.co.th/*",
+    "https://shopee.co.th/*",
+    "https://s.shopee.co.th/*",
+    "https://shp.ee/*",
+    "http://localhost:8000/*",
+    "http://127.0.0.1:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://affiliate.shopee.co.th/offer/product_offer*"
+      ],
+      "js": [
+        "page_interceptor.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://affiliate.shopee.co.th/offer/product_offer*"
+      ],
+      "js": [
+        "content_offer.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://shopee.co.th/*",
+        "https://s.shopee.co.th/*"
+      ],
+      "js": [
+        "content_product.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
