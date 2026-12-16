@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { APP_VERSION } from "@/lib/version";
 import "./globals.css";
 
 const uiSans = localFont({
@@ -14,7 +15,7 @@ const uiSans = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Affiliate Video Studio",
+  title: `Affiliate Video Studio ${APP_VERSION}`,
   description: "AI Product Research & Video Production Studio for Affiliate Marketing",
 };
 

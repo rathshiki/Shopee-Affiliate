@@ -36,6 +36,7 @@ import {
   resumeCaptchaJob,
 } from "@/lib/api";
 import type { AppSettings, ExtensionStatus, Product, Project } from "@/lib/types";
+import { APP_VERSION } from "@/lib/version";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -253,8 +254,11 @@ export default function DashboardPage() {
               <Video className="h-5 w-5 text-white" />
             </div>
             <div>
-              <h1 className="text-lg font-bold tracking-tight text-white">
-                Affiliate Video Studio
+              <h1 className="flex items-center gap-2 text-lg font-bold tracking-tight text-white">
+                <span>Affiliate Video Studio</span>
+                <span className="rounded-md border border-orange-500/30 bg-orange-500/10 px-1.5 py-0.5 text-xs font-medium text-orange-300">
+                  {APP_VERSION}
+                </span>
               </h1>
               <p className="text-xs text-slate-400">
                 Shopee Thailand Research &amp; AI Video Asset Hub (Phase 2)
