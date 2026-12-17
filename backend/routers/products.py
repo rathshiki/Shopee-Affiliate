@@ -2,14 +2,15 @@ import json
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import asc, desc, or_
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.models import ExtensionJob, Product
 from backend.platforms.registry import get_adapter
-from backend.schemas import ProductIngestRequest, ProductOut
+from backend.schemas import FetchAffiliateLinksRequest, ProductIngestRequest, ProductOut
+from backend.services.affiliate_subid import generate_product_sub_id_1, sanitize_sub_id
 from backend.services.serializers import job_to_out, product_to_out
 from backend.ws_manager import ws_hub
 
@@ -153,10 +154,20 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{product_id}/fetch-details")
-async def fetch_product_details(product_id: int, db: Session = Depends(get_db)):
+async def fetch_product_details(
+    product_id: int,
+    req: Optional[FetchAffiliateLinksRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+):
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
+
+    custom_sub1 = sanitize_sub_id(req.sub_id_1) if (req and req.sub_id_1) else ""
+    sub_id_1 = custom_sub1 or await generate_product_sub_id_1(
+        product.title, item_id=product.item_id, db=db
+    )
+    product.affiliate_sub_id_1 = sub_id_1
 
     job_id = f"job_{uuid.uuid4().hex[:12]}"
     payload = {
@@ -166,6 +177,9 @@ async def fetch_product_details(product_id: int, db: Session = Depends(get_db)):
         "product_url": product.product_url,
         "offer_url": f"https://affiliate.shopee.co.th/offer/product_offer/{product.item_id}",
         "title": product.title,
+        "sub_id_1": sub_id_1,
+        "sub_id_2_list": ["Shopee", "FB"],
+        "links_only": bool(req and req.links_only),
     }
     job = ExtensionJob(
         job_id=job_id,
@@ -184,5 +198,6 @@ async def fetch_product_details(product_id: int, db: Session = Depends(get_db)):
     return {
         "status": "queued",
         "extension_connected": dispatched,
+        "sub_id_1": sub_id_1,
         "job": job_to_out(job).model_dump(mode="json"),
     }

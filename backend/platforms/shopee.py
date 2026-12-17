@@ -283,4 +283,8 @@ class ShopeeAdapter(PlatformAdapter):
             "cover_image_url": cleaned_gallery[0] if cleaned_gallery else self.upgrade_image_url(raw_payload.get("cover_image_url")),
             "product_url": product_url,
             "affiliate_link": raw_payload.get("affiliate_link"),
+            "affiliate_link_shopee": raw_payload.get("affiliate_link_shopee"),
+            "affiliate_link_fb": raw_payload.get("affiliate_link_fb"),
+            "sub_id_1": raw_payload.get("sub_id_1"),
+            "offer_debug": raw_payload.get("offer_debug"),
         }

@@ -24,6 +24,8 @@ def _read_env_defaults() -> dict[str, str]:
         "gemini_image_model": vals.get("GEMINI_IMAGE_MODEL") or settings.GEMINI_IMAGE_MODEL,
         "gemini_video_model": vals.get("GEMINI_VIDEO_MODEL") or settings.GEMINI_VIDEO_MODEL,
         "fal_api_key": vals.get("FAL_API_KEY") or (settings.FAL_API_KEY or "").strip(),
+        "comfyui_url": vals.get("COMFYUI_URL") or (settings.COMFYUI_URL or "http://127.0.0.1:8188").strip(),
+        "comfyui_dir": vals.get("COMFYUI_DIR") or (settings.COMFYUI_DIR or "").strip(),
         "video_budget_tier": vals.get("VIDEO_BUDGET_TIER") or "veo_fast",
         "execution_mode": "auto_fallback",
     }
@@ -52,6 +54,8 @@ def get_effective_settings(db: Optional[Session] = None) -> dict[str, str]:
         text_model = stored.get("gemini_text_model", "") or defaults["gemini_text_model"]
         image_model = stored.get("gemini_image_model", "") or defaults["gemini_image_model"]
         video_model = stored.get("gemini_video_model", "") or defaults["gemini_video_model"]
+        comfyui_url = stored.get("comfyui_url", "") or defaults["comfyui_url"]
+        comfyui_dir = stored.get("comfyui_dir", "") or defaults["comfyui_dir"]
         video_tier = stored.get("video_budget_tier", "") or defaults["video_budget_tier"]
         exec_mode = stored.get("execution_mode", "") or defaults["execution_mode"]
         if exec_mode not in VALID_EXECUTION_MODES:
@@ -63,6 +67,8 @@ def get_effective_settings(db: Optional[Session] = None) -> dict[str, str]:
             "gemini_image_model": image_model.strip(),
             "gemini_video_model": video_model.strip(),
             "fal_api_key": fal_key.strip(),
+            "comfyui_url": comfyui_url.strip().rstrip("/"),
+            "comfyui_dir": comfyui_dir.strip(),
             "video_budget_tier": video_tier.strip(),
             "execution_mode": exec_mode,
         }
@@ -86,6 +92,8 @@ def update_app_settings(
     gemini_image_model: Optional[str] = None,
     gemini_video_model: Optional[str] = None,
     fal_api_key: Optional[str] = None,
+    comfyui_url: Optional[str] = None,
+    comfyui_dir: Optional[str] = None,
     video_budget_tier: Optional[str] = None,
     execution_mode: Optional[str] = None,
 ) -> dict[str, str]:
@@ -106,6 +114,10 @@ def update_app_settings(
         updates["gemini_video_model"] = gemini_video_model.strip()
     if video_budget_tier is not None and video_budget_tier.strip():
         updates["video_budget_tier"] = video_budget_tier.strip()
+    if comfyui_url is not None and comfyui_url.strip():
+        updates["comfyui_url"] = comfyui_url.strip().rstrip("/")
+    if comfyui_dir is not None:
+        updates["comfyui_dir"] = comfyui_dir.strip()
     if execution_mode is not None:
         if execution_mode not in VALID_EXECUTION_MODES:
             raise ValueError(f"Invalid execution_mode: {execution_mode}")

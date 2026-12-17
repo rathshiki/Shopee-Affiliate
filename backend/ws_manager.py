@@ -14,7 +14,7 @@ from backend.services.serializers import job_to_out
 
 class WebSocketHub:
     def __init__(self) -> None:
-        self.extension_clients: set[WebSocket] = set()
+        self.extension_clients: list[WebSocket] = []
         self.dashboard_clients: set[WebSocket] = set()
         self.extension_version: Optional[str] = None
         self.last_seen_at: Optional[datetime] = None
@@ -23,7 +23,8 @@ class WebSocketHub:
 
     async def connect_extension(self, ws: WebSocket) -> None:
         await ws.accept()
-        self.extension_clients.add(ws)
+        if ws not in self.extension_clients:
+            self.extension_clients.append(ws)
         self.last_seen_at = datetime.now(timezone.utc)
         await self.broadcast_dashboard({
             "event": "extension_status",
@@ -35,7 +36,8 @@ class WebSocketHub:
         await self.flush_queued_jobs()
 
     def disconnect_extension(self, ws: WebSocket) -> None:
-        self.extension_clients.discard(ws)
+        if ws in self.extension_clients:
+            self.extension_clients.remove(ws)
 
     async def notify_extension_disconnected(self) -> None:
         await self.broadcast_dashboard({
@@ -73,15 +75,17 @@ class WebSocketHub:
     async def send_to_extension(self, message: dict[str, Any]) -> bool:
         dead: list[WebSocket] = []
         sent = False
-        for client in list(self.extension_clients):
+        # Iterate newest connected extension client first so reloaded workers take precedence
+        for client in reversed(list(self.extension_clients)):
             try:
                 await client.send_json(message)
                 sent = True
-                break  # dispatch to one active extension instance
+                break
             except Exception:
                 dead.append(client)
         for client in dead:
-            self.extension_clients.discard(client)
+            if client in self.extension_clients:
+                self.extension_clients.remove(client)
         if dead:
             await self.notify_extension_disconnected()
         return sent

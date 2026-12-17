@@ -33,6 +33,9 @@ export interface Product {
   cover_image_url: string | null;
   product_url: string | null;
   affiliate_link: string | null;
+  affiliate_link_shopee: string | null;
+  affiliate_link_fb: string | null;
+  affiliate_sub_id_1: string | null;
   description: string | null;
   specs: Record<string, string>;
   gallery_images: string[];
@@ -83,6 +86,9 @@ export interface Project {
   status: string;
   source_input_url: string | null;
   affiliate_link: string | null;
+  affiliate_link_shopee: string | null;
+  affiliate_link_fb: string | null;
+  affiliate_sub_id_1: string | null;
   audio_mode: "auto" | "with_voiceover" | "no_voiceover" | string;
   visual_preset: string;
   custom_script: string | null;
@@ -137,8 +143,23 @@ export interface AppSettings {
   gemini_text_model: string;
   gemini_image_model: string;
   gemini_video_model?: string;
+  comfyui_url?: string;
+  comfyui_dir?: string;
   video_budget_tier?: string;
   execution_mode: ExecutionMode;
+}
+
+export interface ComfyUIStatus {
+  installed: boolean;
+  running: boolean;
+  comfyui_url: string;
+  comfyui_dir: string | null;
+  model_ready: boolean;
+  model_name: string | null;
+  has_gguf_node: boolean;
+  has_vhs_node: boolean;
+  workflow_file: string;
+  note: string;
 }
 
 export interface VideoBudgetTier {

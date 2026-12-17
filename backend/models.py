@@ -40,6 +40,9 @@ class Product(Base):
     cover_image_url = Column(Text, nullable=True)
     product_url = Column(Text, nullable=True)
     affiliate_link = Column(Text, nullable=True)
+    affiliate_link_shopee = Column(Text, nullable=True)
+    affiliate_link_fb = Column(Text, nullable=True)
+    affiliate_sub_id_1 = Column(String(100), nullable=True)
     description = Column(Text, nullable=True)
     specs_json = Column(Text, nullable=True)  # JSON object or list
     gallery_images_json = Column(Text, nullable=True)  # JSON list of image URLs
@@ -67,6 +70,9 @@ class Project(Base):
 
     source_input_url = Column(Text, nullable=True)
     affiliate_link = Column(Text, nullable=True)
+    affiliate_link_shopee = Column(Text, nullable=True)
+    affiliate_link_fb = Column(Text, nullable=True)
+    affiliate_sub_id_1 = Column(String(100), nullable=True)
 
     # Studio preferences (Phase 2 & 3 ready)
     audio_mode = Column(String(32), nullable=False, default="auto")  # auto | with_voiceover | no_voiceover

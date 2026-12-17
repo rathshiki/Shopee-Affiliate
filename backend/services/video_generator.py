@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import resolve_asset_path, settings
 from backend.models import ProductAsset, Project
+from backend.services.comfyui_service import generate_video_via_comfyui
 from backend.services.gemini_client import (
     InsufficientCreditsOrQuotaError,
     classify_gemini_error,
@@ -25,6 +26,28 @@ from backend.services.settings_service import get_effective_settings
 THB_PER_USD = 34.0
 
 VIDEO_BUDGET_TIERS: list[dict[str, Any]] = [
+    {
+        "id": "comfyui_wan21_fast",
+        "label": "ฟรี 0฿ • Pinokio ComfyUI (Wan 2.1 Fast • 12 Steps)",
+        "tier_group": "local_free",
+        "provider": "comfyui_local",
+        "model_id": "wan2.1-i2v-14b-480p-Q4_K_M.gguf",
+        "requires_key_type": "none",
+        "est_usd_per_sec": 0.0,
+        "est_thb_per_5s": 0.0,
+        "description": "ฟรี 0 บาท! เปิด Pinokio ComfyUI บนการ์ดจอ RTX 3080 ของเครื่องนี้อัตโนมัติ (Wan 2.1 I2V GGUF 12 steps เร็วสุด)",
+    },
+    {
+        "id": "comfyui_wan21_quality",
+        "label": "ฟรี 0฿ • Pinokio ComfyUI (Wan 2.1 Quality • 20 Steps)",
+        "tier_group": "local_free",
+        "provider": "comfyui_local",
+        "model_id": "wan2.1-i2v-14b-480p-Q4_K_M.gguf",
+        "requires_key_type": "none",
+        "est_usd_per_sec": 0.0,
+        "est_thb_per_5s": 0.0,
+        "description": "ฟรี 0 บาท! เปิด Pinokio ComfyUI บนเครื่องนี้อัตโนมัติ (Wan 2.1 I2V GGUF 20 steps คมนิ่งสมจริงสูงสุด)",
+    },
     {
         "id": "fal_wan_budget",
         "label": "ประหยัดสุด • Wan 2.2 (fal.ai)",
@@ -356,7 +379,19 @@ async def generate_single_shot_video(
         flush=True,
     )
 
-    if tier["provider"] == "fal_ai":
+    if tier["provider"] == "comfyui_local":
+        steps = 12 if tier["id"] == "comfyui_wan21_fast" else 20
+        cfg_val = 5.5 if tier["id"] == "comfyui_wan21_fast" else 6.0
+        video_bytes = await generate_video_via_comfyui(
+            db=db,
+            prompt=full_prompt,
+            image_bytes=img_bytes,
+            mime_type=mime_type,
+            duration_sec=dur_sec,
+            steps=steps,
+            cfg=cfg_val,
+        )
+    elif tier["provider"] == "fal_ai":
         video_bytes = await _generate_video_fal_ai(
             db=db,
             model_id=model_id,

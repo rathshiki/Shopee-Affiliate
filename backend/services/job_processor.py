@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from backend.models import ExtensionJob, Product, Project
 from backend.platforms.registry import get_adapter
+from backend.services.affiliate_subid import sanitize_sub_id
 from backend.services.image_downloader import download_gallery_images
 from backend.services.serializers import job_to_out, product_to_out, project_to_out
 
@@ -132,45 +133,87 @@ async def apply_job_result(
     if job.job_type == "RESOLVE_AND_SCRAPE_LINK" and payload.get("url"):
         pasted_affiliate_link = payload["url"]
 
+    link_shopee = (data.get("affiliate_link_shopee") or "").strip() or None
+    link_fb = (data.get("affiliate_link_fb") or "").strip() or None
+    sub_id_1 = sanitize_sub_id(data.get("sub_id_1") or payload.get("sub_id_1") or "") or None
+    offer_debug = data.get("offer_debug")
+    primary_affiliate_link = pasted_affiliate_link or link_shopee or link_fb
+    links_only = bool(payload.get("links_only"))
+
+    if job.job_type == "FETCH_AFFILIATE_LINK_AND_GALLERY":
+        print(
+            f"[Affiliate Dual Links] job={job.job_id} sub1={sub_id_1} shopee={link_shopee} fb={link_fb} debug={offer_debug}",
+            flush=True,
+        )
+
     product: Optional[Product] = None
     if job.product_id:
         product = db.query(Product).filter(Product.id == job.product_id).first()
 
     if product:
-        if normalized.get("shop_id"):
-            product.shop_id = normalized["shop_id"]
-        if normalized.get("title"):
-            product.title = normalized["title"]
-        if normalized.get("price") is not None:
-            product.price = normalized["price"]
-        if normalized.get("price_text"):
-            product.price_text = normalized["price_text"]
-        if normalized.get("product_url"):
-            product.product_url = normalized["product_url"]
-        if pasted_affiliate_link:
-            product.affiliate_link = pasted_affiliate_link
-        if normalized.get("description"):
-            product.description = normalized["description"]
-        if normalized.get("specs"):
-            product.specs_json = json.dumps(normalized["specs"], ensure_ascii=False)
-        if normalized.get("gallery_images"):
-            product.gallery_images_json = json.dumps(normalized["gallery_images"], ensure_ascii=False)
-            if not product.cover_image_url:
-                product.cover_image_url = normalized["gallery_images"][0]
-        product.details_fetched = True
+        if not links_only:
+            if normalized.get("shop_id"):
+                product.shop_id = normalized["shop_id"]
+            if normalized.get("title"):
+                product.title = normalized["title"]
+            if normalized.get("price") is not None:
+                product.price = normalized["price"]
+            if normalized.get("price_text"):
+                product.price_text = normalized["price_text"]
+            if normalized.get("product_url"):
+                product.product_url = normalized["product_url"]
+            if normalized.get("description"):
+                product.description = normalized["description"]
+            if normalized.get("specs"):
+                product.specs_json = json.dumps(normalized["specs"], ensure_ascii=False)
+            if normalized.get("gallery_images"):
+                product.gallery_images_json = json.dumps(normalized["gallery_images"], ensure_ascii=False)
+                if not product.cover_image_url:
+                    product.cover_image_url = normalized["gallery_images"][0]
+            product.details_fetched = True
+        if primary_affiliate_link:
+            product.affiliate_link = primary_affiliate_link
+        if link_shopee:
+            product.affiliate_link_shopee = link_shopee
+        if link_fb:
+            product.affiliate_link_fb = link_fb
+        if sub_id_1:
+            product.affiliate_sub_id_1 = sub_id_1
         db.commit()
         db.refresh(product)
     else:
         product = _merge_product_record(
             db,
             normalized,
-            affiliate_link=pasted_affiliate_link,
+            affiliate_link=primary_affiliate_link,
             mark_used=bool(job.project_id),
         )
+        if link_shopee:
+            product.affiliate_link_shopee = link_shopee
+        if link_fb:
+            product.affiliate_link_fb = link_fb
+        if sub_id_1:
+            product.affiliate_sub_id_1 = sub_id_1
+        db.commit()
+        db.refresh(product)
         job.product_id = product.id
 
-    gallery_urls = normalized.get("gallery_images") or []
-    await download_gallery_images(db, product, gallery_urls, project_id=job.project_id)
+    if not links_only:
+        gallery_urls = normalized.get("gallery_images") or []
+        await download_gallery_images(db, product, gallery_urls, project_id=job.project_id)
+
+    # Sync newly fetched affiliate links to any existing projects linked to this product
+    if product and (primary_affiliate_link or link_shopee or link_fb or sub_id_1):
+        linked_projects = db.query(Project).filter(Project.product_id == product.id).all()
+        for lp in linked_projects:
+            if primary_affiliate_link and (not lp.affiliate_link or lp.id == job.project_id or link_shopee):
+                lp.affiliate_link = primary_affiliate_link
+            if link_shopee:
+                lp.affiliate_link_shopee = link_shopee
+            if link_fb:
+                lp.affiliate_link_fb = link_fb
+            if sub_id_1:
+                lp.affiliate_sub_id_1 = sub_id_1
 
     project_out = None
     if job.project_id:
@@ -178,23 +221,30 @@ async def apply_job_result(
         if project:
             project.product_id = product.id
             product.is_used_in_project = True
-            if product.title:
+            if not links_only and product.title:
                 project.name = product.title[:250]
-            if pasted_affiliate_link:
-                project.affiliate_link = pasted_affiliate_link
+            if primary_affiliate_link:
+                project.affiliate_link = primary_affiliate_link
+            if link_shopee:
+                project.affiliate_link_shopee = link_shopee
+            if link_fb:
+                project.affiliate_link_fb = link_fb
+            if sub_id_1:
+                project.affiliate_sub_id_1 = sub_id_1
             project.error_message = None
-            if project.auto_pipeline_mode == "auto":
-                from backend.services.gemini_client import get_gemini_api_key
-                from backend.services.phase2_pipeline import execute_full_phase2_pipeline
+            if not links_only:
+                if project.auto_pipeline_mode == "auto":
+                    from backend.services.gemini_client import get_gemini_api_key
+                    from backend.services.phase2_pipeline import execute_full_phase2_pipeline
 
-                api_key = get_gemini_api_key()
-                if api_key and api_key != "your_gemini_api_key_here":
-                    project.status = "researching"
-                    asyncio.create_task(execute_full_phase2_pipeline(project.id))
+                    api_key = get_gemini_api_key()
+                    if api_key and api_key != "your_gemini_api_key_here":
+                        project.status = "researching"
+                        asyncio.create_task(execute_full_phase2_pipeline(project.id))
+                    else:
+                        project.status = "ready_for_script"
                 else:
                     project.status = "ready_for_script"
-            else:
-                project.status = "ready_for_script"
             db.commit()
             db.refresh(project)
             project_out = project_to_out(project).model_dump(mode="json")
@@ -211,4 +261,5 @@ async def apply_job_result(
         "job": job_to_out(job).model_dump(mode="json"),
         "product": product_to_out(product).model_dump(mode="json"),
         "project": project_out,
+        "offer_debug": offer_debug,
     }

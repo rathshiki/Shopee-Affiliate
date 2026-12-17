@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Chrome,
+  Copy,
   ExternalLink,
   Filter,
   FolderKanban,
@@ -210,7 +211,9 @@ export default function DashboardPage() {
           "ส่งงานเข้าคิวแล้ว (Extension ยังไม่ได้เชื่อมต่อ — งานจะรันทันทีที่เชื่อมต่อ Chrome Extension)"
         );
       } else {
-        setBannerMessage("กำลังดึงลิงก์ Affiliate + รูปสินค้าทุกมุมในแท็บเบื้องหลัง (หน่วง 2–5 วินาทีเพื่อความปลอดภัย)...");
+        setBannerMessage(
+          `กำลังดึงลิงก์ขั้นกว่า (Shopee + FB, Sub_id 1: ${res.sub_id_1 || "Auto"}) + รูปสินค้าทุกมุมในแท็บเบื้องหลัง (หน่วง 2–5 วินาที)...`
+        );
       }
     } catch (err) {
       setFetchingProductIds((prev) => ({ ...prev, [productId]: false }));
@@ -218,17 +221,47 @@ export default function DashboardPage() {
     }
   }
 
-  async function handleOpenStudio(productId: number) {
+  async function handleOpenStudio(productId: number, forceNew = false) {
     setCreatingProjectForId(productId);
     try {
       const project = await createProjectFromProduct({
         product_id: productId,
         auto_pipeline_mode: "auto",
+        force_new: forceNew,
       });
       router.push(`/studio/${project.id}`);
     } catch (err) {
       setBannerMessage(err instanceof Error ? err.message : "ไม่สามารถเปิด Studio ได้");
       setCreatingProjectForId(null);
+    }
+  }
+
+  const bestProjectByProductId = React.useMemo(() => {
+    const map = new Map<number, Project>();
+    const hasProgress = (p: Project) =>
+      Boolean(
+        (p.storyboard_3shot && p.storyboard_3shot.length > 0) ||
+          (p.storyboard_multishot && p.storyboard_multishot.length > 0) ||
+          (p.custom_script && p.custom_script.trim()) ||
+          p.audio_path ||
+          (p.srt_content && p.srt_content.trim())
+      );
+    for (const p of projects) {
+      if (!p.product_id) continue;
+      const cur = map.get(p.product_id);
+      if (!cur || (!hasProgress(cur) && hasProgress(p))) {
+        map.set(p.product_id, p);
+      }
+    }
+    return map;
+  }, [projects]);
+
+  async function handleCopyAffiliateLink(url: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setBannerMessage(`คัดลอกลิงก์ ${label} แล้ว: ${url}`);
+    } catch {
+      setBannerMessage(`ไม่สามารถคัดลอกอัตโนมัติได้: ${url}`);
     }
   }
 
@@ -522,6 +555,93 @@ export default function DashboardPage() {
                     <h3 className="mt-2 line-clamp-2 text-xs font-semibold text-white group-hover:text-orange-300">
                       {proj.name}
                     </h3>
+                    <div className="mt-1.5 flex flex-wrap gap-1 text-[9px]">
+                      {proj.custom_script && (
+                        <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-300">
+                          Custom Script
+                        </span>
+                      )}
+                      {((proj.storyboard_3shot && proj.storyboard_3shot.length > 0) ||
+                        (proj.storyboard_multishot && proj.storyboard_multishot.length > 0)) && (
+                        <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-purple-300">
+                          Storyboard
+                        </span>
+                      )}
+                      {(proj.audio_path || proj.srt_content) && (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
+                          เสียงพากย์ / SRT
+                        </span>
+                      )}
+                    </div>
+                    {(proj.affiliate_link_shopee || proj.affiliate_link_fb || proj.affiliate_link) && (
+                      <div className="mt-2 space-y-1 border-t border-slate-800/80 pt-2 text-[10px]">
+                        {proj.affiliate_sub_id_1 && (
+                          <div className="truncate font-mono text-slate-400">
+                            Sub_id 1: <span className="text-slate-200">{proj.affiliate_sub_id_1}</span>
+                          </div>
+                        )}
+                        {proj.affiliate_link_shopee && (
+                          <div className="flex items-center justify-between gap-1.5 rounded bg-orange-500/10 px-1.5 py-0.5 text-orange-300">
+                            <span className="shrink-0 font-semibold">Shopee:</span>
+                            <span className="truncate font-mono text-slate-200">
+                              {proj.affiliate_link_shopee}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleCopyAffiliateLink(proj.affiliate_link_shopee!, "Shopee");
+                              }}
+                              title="คัดลอกลิงก์ Shopee"
+                              className="shrink-0 rounded p-0.5 text-orange-300 hover:bg-orange-500/20"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
+                        {proj.affiliate_link_fb && (
+                          <div className="flex items-center justify-between gap-1.5 rounded bg-sky-500/10 px-1.5 py-0.5 text-sky-300">
+                            <span className="shrink-0 font-semibold">FB:</span>
+                            <span className="truncate font-mono text-slate-200">
+                              {proj.affiliate_link_fb}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleCopyAffiliateLink(proj.affiliate_link_fb!, "FB");
+                              }}
+                              title="คัดลอกลิงก์ FB"
+                              className="shrink-0 rounded p-0.5 text-sky-300 hover:bg-sky-500/20"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
+                        {!proj.affiliate_link_shopee && !proj.affiliate_link_fb && proj.affiliate_link && (
+                          <div className="flex items-center justify-between gap-1.5 rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
+                            <span className="shrink-0 font-semibold">Link:</span>
+                            <span className="truncate font-mono text-slate-200">
+                              {proj.affiliate_link}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleCopyAffiliateLink(proj.affiliate_link!, "Affiliate");
+                              }}
+                              title="คัดลอกลิงก์"
+                              className="shrink-0 rounded p-0.5 text-emerald-300 hover:bg-emerald-500/20"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="mt-3 flex items-center justify-between text-[11px] text-slate-400">
                     <span>{proj.auto_pipeline_mode === "auto" ? "Auto Pipeline" : "Custom Script"}</span>
@@ -649,6 +769,7 @@ export default function DashboardPage() {
                 <tbody className="divide-y divide-slate-800/70">
                   {products.map((product) => {
                     const isFetching = Boolean(fetchingProductIds[product.id]);
+                    const existingProj = bestProjectByProductId.get(product.id);
                     const coverSrc = resolveMediaUrl(
                       product.assets?.[0]?.public_url || product.cover_image_url
                     );
@@ -685,7 +806,93 @@ export default function DashboardPage() {
                                     เปิดหน้าเว็บ <ExternalLink className="h-3 w-3" />
                                   </a>
                                 )}
+                                {product.affiliate_sub_id_1 && (
+                                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                                    Sub1: {product.affiliate_sub_id_1}
+                                  </span>
+                                )}
                               </div>
+                              {(product.affiliate_link_shopee || product.affiliate_link_fb || product.affiliate_link) && (
+                                <div className="mt-2 space-y-1 text-[11px]">
+                                  {product.affiliate_link_shopee && (
+                                    <div className="flex items-center gap-1.5 rounded-md border border-orange-500/25 bg-orange-500/10 px-2 py-1">
+                                      <span className="shrink-0 rounded bg-orange-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-orange-200">
+                                        Shopee
+                                      </span>
+                                      <a
+                                        href={product.affiliate_link_shopee}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="min-w-0 flex-1 truncate font-mono text-orange-200 hover:underline"
+                                      >
+                                        {product.affiliate_link_shopee}
+                                      </a>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleCopyAffiliateLink(product.affiliate_link_shopee!, "Shopee")
+                                        }
+                                        title="คัดลอกลิงก์ Shopee"
+                                        className="shrink-0 rounded p-0.5 text-orange-300 hover:bg-orange-500/20"
+                                      >
+                                        <Copy className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  )}
+                                  {product.affiliate_link_fb && (
+                                    <div className="flex items-center gap-1.5 rounded-md border border-sky-500/25 bg-sky-500/10 px-2 py-1">
+                                      <span className="shrink-0 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                                        FB
+                                      </span>
+                                      <a
+                                        href={product.affiliate_link_fb}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="min-w-0 flex-1 truncate font-mono text-sky-200 hover:underline"
+                                      >
+                                        {product.affiliate_link_fb}
+                                      </a>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleCopyAffiliateLink(product.affiliate_link_fb!, "FB")
+                                        }
+                                        title="คัดลอกลิงก์ FB"
+                                        className="shrink-0 rounded p-0.5 text-sky-300 hover:bg-sky-500/20"
+                                      >
+                                        <Copy className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  )}
+                                  {!product.affiliate_link_shopee &&
+                                    !product.affiliate_link_fb &&
+                                    product.affiliate_link && (
+                                      <div className="flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-1">
+                                        <span className="shrink-0 rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                          Link
+                                        </span>
+                                        <a
+                                          href={product.affiliate_link}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="min-w-0 flex-1 truncate font-mono text-emerald-200 hover:underline"
+                                        >
+                                          {product.affiliate_link}
+                                        </a>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleCopyAffiliateLink(product.affiliate_link!, "Affiliate")
+                                          }
+                                          title="คัดลอกลิงก์"
+                                          className="shrink-0 rounded p-0.5 text-emerald-300 hover:bg-emerald-500/20"
+                                        >
+                                          <Copy className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    )}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -723,9 +930,11 @@ export default function DashboardPage() {
                             ) : (
                               <span className="text-[10px] text-slate-500">ยังไม่ดึงรูปทุกมุม</span>
                             )}
-                            {product.affiliate_link && (
+                            {(product.affiliate_link_shopee || product.affiliate_link_fb || product.affiliate_link) && (
                               <span className="inline-flex w-fit rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">
-                                มี Affiliate Link
+                                {product.affiliate_link_shopee && product.affiliate_link_fb
+                                  ? "มีลิงก์ Shopee + FB"
+                                  : "มี Affiliate Link"}
                               </span>
                             )}
                           </div>
@@ -745,7 +954,7 @@ export default function DashboardPage() {
                               ดึงลิงก์ Affiliate + รูปสินค้าทุกมุม
                             </button>
                             <button
-                              onClick={() => handleOpenStudio(product.id)}
+                              onClick={() => handleOpenStudio(product.id, false)}
                               disabled={creatingProjectForId === product.id}
                               className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-orange-400 disabled:opacity-60"
                             >
@@ -754,8 +963,18 @@ export default function DashboardPage() {
                               ) : (
                                 <Video className="h-3.5 w-3.5" />
                               )}
-                              เปิดใน Studio
+                              {existingProj ? `เปิดงานเดิม (#${existingProj.id})` : "เปิดใน Studio"}
                             </button>
+                            {existingProj && (
+                              <button
+                                onClick={() => handleOpenStudio(product.id, true)}
+                                disabled={creatingProjectForId === product.id}
+                                title="สร้างโปรเจกต์ใหม่เอี่ยมแยกต่างหากสำหรับสินค้านี้"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-orange-500/50 hover:text-white disabled:opacity-60"
+                              >
+                                + โปรเจกต์ใหม่
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

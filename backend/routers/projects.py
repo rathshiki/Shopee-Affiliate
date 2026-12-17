@@ -2,8 +2,8 @@ import json
 import traceback
 import uuid
 from pathlib import Path
-from typing import Awaitable, Callable
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from typing import Awaitable, Callable, Optional
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
@@ -13,8 +13,11 @@ from backend.database import get_db
 from backend.models import ExtensionJob, Product, ProductAsset, Project
 from backend.platforms.registry import get_adapter
 from backend.schemas import (
+    ComfyUIStatusOut,
     CustomScriptGenerateRequest,
+    DraftCustomScriptRequest,
     ExportPackOut,
+    FetchAffiliateLinksRequest,
     GenerateKeyframesRequest,
     GenerateShotVideosRequest,
     GenerateSingleShotVideoRequest,
@@ -35,9 +38,12 @@ from backend.schemas import (
     UpdateSrtRequest,
     VideoBudgetTierOut,
 )
+from backend.services.affiliate_subid import generate_product_sub_id_1, sanitize_sub_id
+from backend.services.comfyui_service import get_comfyui_status
 from backend.services.exporter import export_project_pack
 from backend.services.gemini_client import InsufficientCreditsOrQuotaError, get_execution_mode
 from backend.services.gemini_director import (
+    draft_custom_script_with_gemini,
     generate_storyboards_from_custom_script,
     run_director_engine,
 )
@@ -136,6 +142,49 @@ async def create_project_from_product(
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
 
+    if not req.force_new:
+        existing_projects = (
+            db.query(Project)
+            .filter(Project.product_id == product.id)
+            .order_by(desc(Project.updated_at), desc(Project.id))
+            .all()
+        )
+        if existing_projects:
+            # Prefer the most recent project that already has saved scripts, storyboards, or audio
+            chosen = next(
+                (
+                    p
+                    for p in existing_projects
+                    if p.storyboard_3shot_json
+                    or p.storyboard_multishot_json
+                    or p.custom_script
+                    or p.audio_path
+                    or p.srt_content
+                ),
+                existing_projects[0],
+            )
+            changed = False
+            if product.affiliate_link_shopee and not chosen.affiliate_link_shopee:
+                chosen.affiliate_link_shopee = product.affiliate_link_shopee
+                changed = True
+            if product.affiliate_link_fb and not chosen.affiliate_link_fb:
+                chosen.affiliate_link_fb = product.affiliate_link_fb
+                changed = True
+            if product.affiliate_sub_id_1 and not chosen.affiliate_sub_id_1:
+                chosen.affiliate_sub_id_1 = product.affiliate_sub_id_1
+                changed = True
+            if product.affiliate_link and not chosen.affiliate_link:
+                chosen.affiliate_link = product.affiliate_link
+                changed = True
+            for asset in product.assets:
+                if not asset.project_id:
+                    asset.project_id = chosen.id
+                    changed = True
+            if changed:
+                db.commit()
+                db.refresh(chosen)
+            return project_to_out(chosen)
+
     product.is_used_in_project = True
     project = Project(
         product_id=product.id,
@@ -146,6 +195,9 @@ async def create_project_from_product(
         status="ready_for_script" if product.details_fetched else "draft",
         source_input_url=product.product_url,
         affiliate_link=product.affiliate_link,
+        affiliate_link_shopee=product.affiliate_link_shopee,
+        affiliate_link_fb=product.affiliate_link_fb,
+        affiliate_sub_id_1=product.affiliate_sub_id_1,
         audio_mode=req.audio_mode,
         visual_preset=req.visual_preset,
     )
@@ -179,6 +231,11 @@ def get_video_tiers():
     return [VideoBudgetTierOut(**t) for t in list_video_budget_tiers()]
 
 
+@router.get("/comfyui-status", response_model=ComfyUIStatusOut)
+async def check_comfyui_status(db: Session = Depends(get_db)):
+    return ComfyUIStatusOut(**(await get_comfyui_status(db)))
+
+
 @router.get("/{project_id}", response_model=ProjectOut)
 def get_project(project_id: int, db: Session = Depends(get_db)):
     project = db.query(Project).filter(Project.id == project_id).first()
@@ -199,6 +256,23 @@ def update_project(project_id: int, req: ProjectUpdate, db: Session = Depends(ge
         project.affiliate_link = req.affiliate_link
         if project.product:
             project.product.affiliate_link = req.affiliate_link
+    if req.affiliate_link_shopee is not None:
+        project.affiliate_link_shopee = req.affiliate_link_shopee.strip() or None
+        if project.product:
+            project.product.affiliate_link_shopee = project.affiliate_link_shopee
+        if project.affiliate_link_shopee and not project.affiliate_link:
+            project.affiliate_link = project.affiliate_link_shopee
+    if req.affiliate_link_fb is not None:
+        project.affiliate_link_fb = req.affiliate_link_fb.strip() or None
+        if project.product:
+            project.product.affiliate_link_fb = project.affiliate_link_fb
+        if project.affiliate_link_fb and not project.affiliate_link:
+            project.affiliate_link = project.affiliate_link_fb
+    if req.affiliate_sub_id_1 is not None:
+        clean_sub1 = sanitize_sub_id(req.affiliate_sub_id_1) or None
+        project.affiliate_sub_id_1 = clean_sub1
+        if project.product:
+            project.product.affiliate_sub_id_1 = clean_sub1
     if req.audio_mode is not None:
         project.audio_mode = req.audio_mode
     if req.visual_preset is not None:
@@ -213,6 +287,83 @@ def update_project(project_id: int, req: ProjectUpdate, db: Session = Depends(ge
     db.commit()
     db.refresh(project)
     return project_to_out(project)
+
+
+@router.post("/{project_id}/fetch-affiliate-links")
+async def fetch_project_affiliate_links(
+    project_id: int,
+    req: Optional[FetchAffiliateLinksRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+):
+    """Fetch 2 advanced (ขั้นกว่า) Shopee affiliate links (Sub_id 2 = Shopee & FB) for this project."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    product = project.product
+    adapter = get_adapter(project.platform)
+    shop_id = product.shop_id if product else None
+    item_id = product.item_id if product else None
+    if not item_id:
+        parsed_shop, parsed_item = adapter.parse_ids_from_url(
+            (product.product_url if product else None)
+            or project.source_input_url
+            or project.affiliate_link
+            or ""
+        )
+        shop_id = shop_id or parsed_shop
+        item_id = item_id or parsed_item
+
+    if not item_id:
+        raise HTTPException(
+            status_code=400,
+            detail="ยังไม่พบ Item ID ของสินค้า — กรุณาดึงข้อมูลหน้าสินค้าให้สำเร็จก่อน",
+        )
+
+    custom_sub1 = sanitize_sub_id(req.sub_id_1) if (req and req.sub_id_1) else ""
+    existing_sub1 = sanitize_sub_id(project.affiliate_sub_id_1) if project.affiliate_sub_id_1 else ""
+    title_source = (product.title if product else None) or project.name or ""
+    sub_id_1 = custom_sub1 or existing_sub1 or await generate_product_sub_id_1(
+        title_source, item_id=item_id, db=db
+    )
+
+    project.affiliate_sub_id_1 = sub_id_1
+    if product:
+        product.affiliate_sub_id_1 = sub_id_1
+
+    links_only = bool(req.links_only) if (req and req.links_only is not None) else True
+
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    payload = {
+        "platform": project.platform,
+        "item_id": str(item_id),
+        "shop_id": str(shop_id) if shop_id else None,
+        "product_url": product.product_url if product else project.source_input_url,
+        "offer_url": f"https://affiliate.shopee.co.th/offer/product_offer/{item_id}",
+        "title": title_source,
+        "sub_id_1": sub_id_1,
+        "sub_id_2_list": ["Shopee", "FB"],
+        "links_only": links_only,
+    }
+    job = ExtensionJob(
+        job_id=job_id,
+        job_type="FETCH_AFFILIATE_LINK_AND_GALLERY",
+        status="queued",
+        payload_json=json.dumps(payload, ensure_ascii=False),
+        project_id=project.id,
+        product_id=product.id if product else None,
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    dispatched = await ws_hub.dispatch_job(job.job_id, human_delay=False)
+    return {
+        "status": "queued",
+        "extension_connected": dispatched,
+        "sub_id_1": sub_id_1,
+        "job": job_to_out(job).model_dump(mode="json"),
+    }
 
 
 @router.post("/{project_id}/manual-fallback", response_model=ProjectOut)
@@ -280,16 +431,11 @@ async def apply_manual_fallback(
     return project_to_out(project)
 
 
-@router.post("/{project_id}/assets/upload", response_model=ProductAssetOut)
-async def upload_reference_asset(
-    project_id: int,
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-):
-    project = db.query(Project).filter(Project.id == project_id).first()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-
+async def _save_uploaded_reference_asset(
+    project: Project,
+    file: UploadFile,
+) -> ProductAsset:
+    """Save an uploaded reference image to project storage and return an unsaved ProductAsset."""
     folder_name = (
         f"{project.product.platform}_{project.product.item_id}"
         if project.product
@@ -306,7 +452,7 @@ async def upload_reference_asset(
     content = await file.read()
     dest.write_bytes(content)
 
-    asset = ProductAsset(
+    return ProductAsset(
         product_id=project.product_id,
         project_id=project.id,
         source_type="upload",
@@ -319,10 +465,48 @@ async def upload_reference_asset(
         qa_status="passed",
         qa_notes="อัปโหลดภาพอ้างอิงเพิ่มเติมโดยผู้ใช้",
     )
+
+
+@router.post("/{project_id}/assets/upload", response_model=ProductAssetOut)
+async def upload_reference_asset(
+    project_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    asset = await _save_uploaded_reference_asset(project, file)
     db.add(asset)
     db.commit()
     db.refresh(asset)
     return asset_to_out(asset)
+
+
+@router.post("/{project_id}/assets/upload-batch", response_model=list[ProductAssetOut])
+async def upload_reference_assets_batch(
+    project_id: int,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+):
+    """Upload multiple reference product images in a single request."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not files:
+        raise HTTPException(status_code=400, detail="No image files provided")
+
+    created_assets: list[ProductAsset] = []
+    for file in files:
+        asset = await _save_uploaded_reference_asset(project, file)
+        db.add(asset)
+        created_assets.append(asset)
+
+    db.commit()
+    for asset in created_assets:
+        db.refresh(asset)
+    return [asset_to_out(asset) for asset in created_assets]
 
 
 @router.post("/{project_id}/shots/{shot_mode}/{shot_number}/upload-video", response_model=ProductAssetOut)
@@ -632,6 +816,28 @@ async def trigger_full_phase2(
     return await _run_phase2_action(db, project, "run-phase2", "researching", _work)
 
 
+@router.post("/{project_id}/draft-custom-script", response_model=ProjectOut)
+async def trigger_draft_custom_script(
+    project_id: int,
+    req: DraftCustomScriptRequest,
+    db: Session = Depends(get_db),
+):
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    async def _work():
+        await draft_custom_script_with_gemini(
+            db,
+            project,
+            style=req.style,
+            length_hint=req.length_hint,
+            notes=req.notes,
+        )
+
+    return await _run_phase2_action(db, project, "draft-custom-script", "scripting", _work)
+
+
 @router.post("/{project_id}/generate-from-custom-script", response_model=ProjectOut)
 async def trigger_custom_script_generation(
     project_id: int,
@@ -853,6 +1059,83 @@ def update_project_srt(
     db.commit()
     db.refresh(project)
     return project_to_out(project)
+
+
+@router.post("/{project_id}/fetch-affiliate-links")
+async def fetch_project_affiliate_links(
+    project_id: int,
+    req: Optional[FetchAffiliateLinksRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+):
+    """Fetch 2 advanced (ขั้นกว่า) Shopee affiliate links (Sub_id 2 = Shopee & FB) for this project."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    product = project.product
+    adapter = get_adapter(project.platform)
+    shop_id = product.shop_id if product else None
+    item_id = product.item_id if product else None
+    if not item_id:
+        parsed_shop, parsed_item = adapter.parse_ids_from_url(
+            (product.product_url if product else None)
+            or project.source_input_url
+            or project.affiliate_link
+            or ""
+        )
+        shop_id = shop_id or parsed_shop
+        item_id = item_id or parsed_item
+
+    if not item_id:
+        raise HTTPException(
+            status_code=400,
+            detail="ยังไม่พบ Item ID ของสินค้า — กรุณาดึงข้อมูลหน้าสินค้าให้สำเร็จก่อน",
+        )
+
+    custom_sub1 = sanitize_sub_id(req.sub_id_1) if (req and req.sub_id_1) else ""
+    existing_sub1 = sanitize_sub_id(project.affiliate_sub_id_1) if project.affiliate_sub_id_1 else ""
+    title_source = (product.title if product else None) or project.name or ""
+    sub_id_1 = custom_sub1 or existing_sub1 or await generate_product_sub_id_1(
+        title_source, item_id=item_id, db=db
+    )
+
+    project.affiliate_sub_id_1 = sub_id_1
+    if product:
+        product.affiliate_sub_id_1 = sub_id_1
+
+    links_only = bool(req.links_only) if (req and req.links_only is not None) else True
+
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    payload = {
+        "platform": project.platform,
+        "item_id": str(item_id),
+        "shop_id": str(shop_id) if shop_id else None,
+        "product_url": product.product_url if product else project.source_input_url,
+        "offer_url": f"https://affiliate.shopee.co.th/offer/product_offer/{item_id}",
+        "title": title_source,
+        "sub_id_1": sub_id_1,
+        "sub_id_2_list": ["Shopee", "FB"],
+        "links_only": links_only,
+    }
+    job = ExtensionJob(
+        job_id=job_id,
+        job_type="FETCH_AFFILIATE_LINK_AND_GALLERY",
+        status="queued",
+        payload_json=json.dumps(payload, ensure_ascii=False),
+        project_id=project.id,
+        product_id=product.id if product else None,
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    dispatched = await ws_hub.dispatch_job(job.job_id, human_delay=False)
+    return {
+        "status": "queued",
+        "extension_connected": dispatched,
+        "sub_id_1": sub_id_1,
+        "job": job_to_out(job).model_dump(mode="json"),
+    }
 
 
 @router.post("/{project_id}/export", response_model=ExportPackOut)

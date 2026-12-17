@@ -25,6 +25,8 @@ def _to_out(cfg: dict[str, str]) -> AppSettingsOut:
         gemini_text_model=cfg["gemini_text_model"],
         gemini_image_model=cfg["gemini_image_model"],
         gemini_video_model=cfg.get("gemini_video_model", "veo-3.1-fast-generate-preview"),
+        comfyui_url=cfg.get("comfyui_url", "http://127.0.0.1:8188"),
+        comfyui_dir=cfg.get("comfyui_dir", ""),
         video_budget_tier=cfg.get("video_budget_tier", "veo_fast"),
         execution_mode=cfg["execution_mode"],
     )
@@ -45,6 +47,8 @@ def patch_settings(req: AppSettingsUpdate, db: Session = Depends(get_db)):
             gemini_image_model=req.gemini_image_model,
             gemini_video_model=req.gemini_video_model,
             fal_api_key=req.fal_api_key,
+            comfyui_url=req.comfyui_url,
+            comfyui_dir=req.comfyui_dir,
             video_budget_tier=req.video_budget_tier,
             execution_mode=req.execution_mode,
         )

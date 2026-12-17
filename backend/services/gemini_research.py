@@ -13,6 +13,7 @@ from backend.models import Product, ProductAsset, Project
 from backend.services.gemini_client import (
     InsufficientCreditsOrQuotaError,
     classify_gemini_error,
+    generate_content_with_retry,
     get_execution_mode,
     get_genai_client,
     get_text_model,
@@ -81,13 +82,15 @@ async def run_web_research(
 
         try:
             print(f"[Phase2][Research] Project #{project.id}: calling Google Search Grounding (model={model})", flush=True)
-            grounded_resp = client.models.generate_content(
+            grounded_resp = await generate_content_with_retry(
+                client=client,
                 model=model,
                 contents=search_prompt,
                 config=types.GenerateContentConfig(
                     tools=[types.Tool(google_search=types.GoogleSearch())],
                     temperature=0.3,
                 ),
+                step="search_grounding",
             )
             grounded_text = getattr(grounded_resp, "text", "") or ""
             sources = _extract_grounding_sources(grounded_resp)
@@ -131,13 +134,15 @@ async def run_web_research(
 
     try:
         print(f"[Phase2][Research] Project #{project.id}: structuring summary JSON (model={model})", flush=True)
-        json_resp = client.models.generate_content(
+        json_resp = await generate_content_with_retry(
+            client=client,
             model=model,
             contents=structure_prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 temperature=0.2,
             ),
+            step="research_summary",
         )
         research_data = parse_json_response(json_resp.text)
         print(f"[Phase2][Research] Project #{project.id}: summary JSON completed", flush=True)
@@ -257,13 +262,15 @@ async def run_visual_audit(
 
     try:
         print(f"[Phase2][Vision] Project #{project.id}: auditing {len(valid_assets)} image(s) (model={model})", flush=True)
-        resp = client.models.generate_content(
+        resp = await generate_content_with_retry(
+            client=client,
             model=model,
             contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 temperature=0.1,
             ),
+            step="visual_audit",
         )
         audit_list = parse_json_response(resp.text)
         print(f"[Phase2][Vision] Project #{project.id}: Vision audit completed", flush=True)

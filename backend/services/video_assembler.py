@@ -131,6 +131,34 @@ def _copy_all_thai_fonts(fonts_dir: Path) -> str:
     return "Arial"
 
 
+# libass scales Fontsize by font WinAscent+WinDescent rather than CSS em-square.
+# Measured ratio (CSS/PIL em-size -> libass Fontsize) per bundled font so rendered MP4 matches Live 9:16 Preview 1:1.
+ASS_FONT_SCALE_FACTORS: dict[str, float] = {
+    "Google Sans": 2.623,
+    "Kanit": 1.593,
+    "Prompt": 1.528,
+    "Noto Sans Thai": 1.576,
+    "Mitr": 1.553,
+    "Chakra Petch": 1.843,
+    "Anuphan": 1.480,
+    "IBM Plex Sans Thai": 1.682,
+    "Noto Sans Thai Looped": 1.781,
+    "Sarabun": 1.856,
+    "Bai Jamjuree": 1.792,
+    "Mali": 2.153,
+    "Sriracha": 1.767,
+    "Itim": 1.214,
+    "Krub": 1.768,
+    "Athiti": 1.627,
+    "Charmonman": 2.571,
+}
+
+
+def _scale_css_fontsize_for_ass(font_family: str, css_font_size: int) -> int:
+    factor = ASS_FONT_SCALE_FACTORS.get(font_family, 1.55)
+    return max(24, min(420, int(round(css_font_size * factor))))
+
+
 def _build_ass_style_line(
     name: str,
     cfg: dict[str, Any],
@@ -139,7 +167,8 @@ def _build_ass_style_line(
     margin_r: int = 200,
 ) -> str:
     font_family = str(cfg.get("font_family") or default_font)
-    font_size = max(24, min(140, int(cfg.get("font_size") or 60)))
+    raw_css_size = max(20, min(140, int(cfg.get("font_size") or 60)))
+    font_size = _scale_css_fontsize_for_ass(font_family, raw_css_size)
     primary = _hex_to_ass_color(cfg.get("text_color") or "#FFFFFF", "00")
     use_box = bool(cfg.get("use_box", False))
     outline_width = max(0.0, float(cfg.get("outline_width", 5.0)))
@@ -511,20 +540,32 @@ async def render_project_video(
     if not shots:
         raise ValueError(f"ยังไม่มี Storyboard แบบ {shot_mode} — กรุณาสร้างบทและช็อตใน Phase 2 ก่อน")
 
-    all_assets = (
+    # Strictly isolate shot videos and keyframes to THIS project.id so clips from other projects
+    # sharing the same product_id can never overwrite this project's uploaded/generated clips.
+    project_assets = (
         db.query(ProductAsset)
-        .filter(
-            (ProductAsset.project_id == project.id)
-            | ((ProductAsset.product_id == project.product_id) & (ProductAsset.product_id.isnot(None)))
-        )
+        .filter(ProductAsset.project_id == project.id)
+        .order_by(ProductAsset.id.asc())
         .all()
     )
+
+    ref_query = db.query(ProductAsset).filter(
+        ProductAsset.source_type.in_(["gallery", "upload", "search"])
+    )
+    if project.product_id is not None:
+        ref_query = ref_query.filter(
+            (ProductAsset.project_id == project.id)
+            | (ProductAsset.product_id == project.product_id)
+        )
+    else:
+        ref_query = ref_query.filter(ProductAsset.project_id == project.id)
+    ref_assets = ref_query.order_by(ProductAsset.id.asc()).all()
 
     shot_videos: dict[int, Path] = {}
     shot_keyframes: dict[int, Path] = {}
     hero_fallback: Optional[Path] = None
 
-    for a in all_assets:
+    for a in project_assets:
         p = resolve_asset_path(a.local_path, a.public_url)
         if not p or not p.exists():
             continue
@@ -532,9 +573,13 @@ async def render_project_video(
             shot_videos[int(a.shot_number)] = p
         elif a.source_type == "generated_keyframe" and a.shot_mode == shot_mode and a.shot_number:
             shot_keyframes[int(a.shot_number)] = p
-        elif a.source_type in ("gallery", "upload", "search"):
-            if a.is_hero or hero_fallback is None:
-                hero_fallback = p
+
+    for a in ref_assets:
+        p = resolve_asset_path(a.local_path, a.public_url)
+        if not p or not p.exists():
+            continue
+        if a.is_hero or hero_fallback is None:
+            hero_fallback = p
 
     proj_dir = settings.storage_path / "projects" / f"project_{project.id}"
     vo_path = proj_dir / "voiceover_th.mp3"

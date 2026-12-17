@@ -1,6 +1,6 @@
 const BACKEND_HTTP = "http://localhost:8000";
 const BACKEND_WS = "ws://localhost:8000/ws/extension";
-const EXT_VERSION = "1.0.0";
+const EXT_VERSION = "1.1.2";
 
 let ws = null;
 let reconnectTimer = null;
@@ -152,6 +152,32 @@ async function scrapeProductWithRetry(tabId, maxAttempts = 8) {
   return null;
 }
 
+async function extractOfferDetailWithRetry(tabId, payload, maxAttempts = 6) {
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise((r) => setTimeout(r, i === 0 ? 1500 : 1200));
+    try {
+      const resp = await chrome.tabs.sendMessage(tabId, {
+        type: "EXTRACT_AFFILIATE_OFFER_DETAIL",
+        sub_id_1: payload.sub_id_1 || "",
+        sub_id_2_list: payload.sub_id_2_list || ["Shopee", "FB"],
+      });
+      if (resp && (resp.ok || resp.captcha_required)) {
+        return resp;
+      }
+    } catch (_) {
+      if (i === 1 || i === 3) {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId },
+            files: ["content_offer.js"],
+          });
+        } catch (_) {}
+      }
+    }
+  }
+  return null;
+}
+
 async function focusCaptchaTab(tab, jobId) {
   try {
     await chrome.tabs.update(tab.id, { active: true });
@@ -233,25 +259,67 @@ async function handleDispatchedJob(msg) {
     let tab = null;
     try {
       let affiliateLink = null;
+      let affiliateLinkShopee = null;
+      let affiliateLinkFb = null;
+      let subId1 = payload.sub_id_1 || null;
+      let offerDebug = null;
       let productUrl = payload.product_url;
 
-      // Step 1: If we have offer_url, try getting personal short affiliate link first
+      // Step 1: Open offer_url and generate both advanced (ขั้นกว่า) affiliate links (Shopee & FB)
       if (payload.offer_url) {
         tab = await chrome.tabs.create({ url: payload.offer_url, active: false });
         activeJobTabs.set(jobId, tab.id);
         await waitForTabComplete(tab.id, 18000);
-        await new Promise((r) => setTimeout(r, 1800));
-        try {
-          const offerDetail = await chrome.tabs.sendMessage(tab.id, {
-            type: "EXTRACT_AFFILIATE_OFFER_DETAIL",
+        const offerDetail = await extractOfferDetailWithRetry(tab.id, payload);
+        if (offerDetail && offerDetail.debug_info) {
+          offerDebug = offerDetail.debug_info;
+        }
+        if (offerDetail && offerDetail.captcha_required) {
+          await focusCaptchaTab(tab, jobId);
+          await reportJobOutcome(jobId, {
+            type: "job_captcha",
+            success: false,
+            captcha_required: true,
+            captcha_url: offerDetail.captcha_url,
+            error_message: offerDetail.error_message,
+            tab_id: tab.id,
           });
-          if (offerDetail && offerDetail.ok) {
-            if (offerDetail.affiliate_link) affiliateLink = offerDetail.affiliate_link;
-            if (offerDetail.product_url && offerDetail.product_url.includes("shopee.co.th/product")) {
-              productUrl = offerDetail.product_url;
-            }
+          return;
+        }
+        if (offerDetail && offerDetail.ok) {
+          if (offerDetail.affiliate_link) affiliateLink = offerDetail.affiliate_link;
+          if (offerDetail.affiliate_link_shopee) affiliateLinkShopee = offerDetail.affiliate_link_shopee;
+          if (offerDetail.affiliate_link_fb) affiliateLinkFb = offerDetail.affiliate_link_fb;
+          if (offerDetail.sub_id_1) subId1 = offerDetail.sub_id_1;
+          if (offerDetail.product_url && offerDetail.product_url.includes("shopee.co.th/product")) {
+            productUrl = offerDetail.product_url;
           }
-        } catch (_) {}
+        } else if (!offerDebug) {
+          offerDebug = {
+            extension_version: EXT_VERSION,
+            note: "extractOfferDetailWithRetry returned null or !ok",
+          };
+        }
+      }
+
+      if (payload.links_only) {
+        if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
+        activeJobTabs.delete(jobId);
+        await reportJobOutcome(jobId, {
+          type: "job_result",
+          success: true,
+          data: {
+            item_id: payload.item_id,
+            shop_id: payload.shop_id,
+            product_url: productUrl,
+            affiliate_link: affiliateLink || affiliateLinkShopee || affiliateLinkFb || null,
+            affiliate_link_shopee: affiliateLinkShopee,
+            affiliate_link_fb: affiliateLinkFb,
+            sub_id_1: subId1,
+            offer_debug: offerDebug,
+          },
+        });
+        return;
       }
 
       // Step 2: Navigate to product page to scrape full gallery images & specs
@@ -304,7 +372,11 @@ async function handleDispatchedJob(msg) {
         success: true,
         data: {
           ...scraped,
-          affiliate_link: affiliateLink || scraped.affiliate_link || null,
+          affiliate_link: affiliateLink || affiliateLinkShopee || affiliateLinkFb || scraped.affiliate_link || null,
+          affiliate_link_shopee: affiliateLinkShopee,
+          affiliate_link_fb: affiliateLinkFb,
+          sub_id_1: subId1,
+          offer_debug: offerDebug,
         },
       });
     } catch (err) {

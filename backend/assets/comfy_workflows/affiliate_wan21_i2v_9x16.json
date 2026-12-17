@@ -1,0 +1,205 @@
+{
+  "last_node_id": 13,
+  "last_link_id": 15,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UnetLoaderGGUF",
+      "pos": [40, 40],
+      "size": [340, 58],
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [{"name": "MODEL", "type": "MODEL", "links": [1]}],
+      "widgets_values": ["wan2.1-i2v-14b-480p-Q4_K_M.gguf"]
+    },
+    {
+      "id": 2,
+      "type": "ModelSamplingSD3",
+      "pos": [420, 40],
+      "size": [260, 58],
+      "order": 1,
+      "mode": 0,
+      "inputs": [{"name": "model", "type": "MODEL", "link": 1}],
+      "outputs": [{"name": "MODEL", "type": "MODEL", "links": [2]}],
+      "widgets_values": [8.0]
+    },
+    {
+      "id": 3,
+      "type": "CLIPLoader",
+      "pos": [40, 140],
+      "size": [340, 82],
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [{"name": "CLIP", "type": "CLIP", "links": [3, 4]}],
+      "widgets_values": ["umt5_xxl_fp8_e4m3fn_scaled.safetensors", "wan", "default"]
+    },
+    {
+      "id": 4,
+      "type": "VAELoader",
+      "pos": [40, 260],
+      "size": [340, 58],
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [{"name": "VAE", "type": "VAE", "links": [5, 6]}],
+      "widgets_values": ["wan_2.1_vae.safetensors"]
+    },
+    {
+      "id": 5,
+      "type": "CLIPVisionLoader",
+      "pos": [40, 360],
+      "size": [340, 58],
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [{"name": "CLIP_VISION", "type": "CLIP_VISION", "links": [7]}],
+      "widgets_values": ["clip_vision_h.safetensors"]
+    },
+    {
+      "id": 6,
+      "type": "LoadImage",
+      "pos": [40, 460],
+      "size": [340, 314],
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [{"name": "IMAGE", "type": "IMAGE", "links": [8, 9]}, {"name": "MASK", "type": "MASK", "links": null}],
+      "widgets_values": ["affiliate_input.png", "image"]
+    },
+    {
+      "id": 7,
+      "type": "CLIPVisionEncode",
+      "pos": [420, 460],
+      "size": [260, 78],
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {"name": "clip_vision", "type": "CLIP_VISION", "link": 7},
+        {"name": "image", "type": "IMAGE", "link": 8}
+      ],
+      "outputs": [{"name": "CLIP_VISION_OUTPUT", "type": "CLIP_VISION_OUTPUT", "links": [10]}],
+      "widgets_values": ["none"]
+    },
+    {
+      "id": 8,
+      "type": "CLIPTextEncode",
+      "pos": [420, 140],
+      "size": [400, 140],
+      "order": 7,
+      "mode": 0,
+      "inputs": [{"name": "clip", "type": "CLIP", "link": 3}],
+      "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [11]}],
+      "title": "Positive Motion Prompt",
+      "widgets_values": ["Smooth handheld commercial product showcase, natural studio lighting, steady subtle camera push-in."]
+    },
+    {
+      "id": 9,
+      "type": "CLIPTextEncode",
+      "pos": [420, 300],
+      "size": [400, 130],
+      "order": 8,
+      "mode": 0,
+      "inputs": [{"name": "clip", "type": "CLIP", "link": 4}],
+      "outputs": [{"name": "CONDITIONING", "type": "CONDITIONING", "links": [12]}],
+      "title": "Negative Prompt",
+      "widgets_values": ["Overexposure, static, blurred details, subtitles, paintings, pictures, still, overall gray, worst quality, low quality, JPEG compression residue, ugly, mutilated, redundant fingers, deformed, disfigured, cluttered background, morphing product label, distorted logo, warped text"]
+    },
+    {
+      "id": 10,
+      "type": "WanImageToVideo",
+      "pos": [860, 260],
+      "size": [320, 210],
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {"name": "positive", "type": "CONDITIONING", "link": 11},
+        {"name": "negative", "type": "CONDITIONING", "link": 12},
+        {"name": "vae", "type": "VAE", "link": 5},
+        {"name": "clip_vision_output", "type": "CLIP_VISION_OUTPUT", "link": 10},
+        {"name": "start_image", "type": "IMAGE", "link": 9}
+      ],
+      "outputs": [
+        {"name": "positive", "type": "CONDITIONING", "links": [13]},
+        {"name": "negative", "type": "CONDITIONING", "links": [14]},
+        {"name": "latent", "type": "LATENT", "links": [15]}
+      ],
+      "widgets_values": [480, 832, 49, 1]
+    },
+    {
+      "id": 11,
+      "type": "KSampler",
+      "pos": [1220, 120],
+      "size": [315, 262],
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {"name": "model", "type": "MODEL", "link": 2},
+        {"name": "positive", "type": "CONDITIONING", "link": 13},
+        {"name": "negative", "type": "CONDITIONING", "link": 14},
+        {"name": "latent_image", "type": "LATENT", "link": 15}
+      ],
+      "outputs": [{"name": "LATENT", "type": "LATENT", "links": [16]}],
+      "widgets_values": [424242, "randomize", 20, 6, "uni_pc", "simple", 1]
+    },
+    {
+      "id": 12,
+      "type": "VAEDecode",
+      "pos": [1580, 120],
+      "size": [210, 46],
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {"name": "samples", "type": "LATENT", "link": 16},
+        {"name": "vae", "type": "VAE", "link": 6}
+      ],
+      "outputs": [{"name": "IMAGE", "type": "IMAGE", "links": [17]}],
+      "widgets_values": []
+    },
+    {
+      "id": 13,
+      "type": "VHS_VideoCombine",
+      "pos": [1830, 120],
+      "size": [340, 320],
+      "order": 12,
+      "mode": 0,
+      "inputs": [{"name": "images", "type": "IMAGE", "link": 17}],
+      "outputs": [],
+      "widgets_values": {
+        "frame_rate": 16,
+        "loop_count": 0,
+        "filename_prefix": "affiliate_shot",
+        "format": "video/h264-mp4",
+        "pix_fmt": "yuv420p",
+        "crf": 19,
+        "save_metadata": true,
+        "trim_to_audio": false,
+        "pingpong": false,
+        "save_output": true
+      }
+    }
+  ],
+  "links": [
+    [1, 1, 0, 2, 0, "MODEL"],
+    [2, 2, 0, 11, 0, "MODEL"],
+    [3, 3, 0, 8, 0, "CLIP"],
+    [4, 3, 0, 9, 0, "CLIP"],
+    [5, 4, 0, 10, 2, "VAE"],
+    [6, 4, 0, 12, 1, "VAE"],
+    [7, 5, 0, 7, 0, "CLIP_VISION"],
+    [8, 6, 0, 7, 1, "IMAGE"],
+    [9, 6, 0, 10, 4, "IMAGE"],
+    [10, 7, 0, 10, 3, "CLIP_VISION_OUTPUT"],
+    [11, 8, 0, 10, 0, "CONDITIONING"],
+    [12, 9, 0, 10, 1, "CONDITIONING"],
+    [13, 10, 0, 11, 1, "CONDITIONING"],
+    [14, 10, 1, 11, 2, "CONDITIONING"],
+    [15, 10, 2, 11, 3, "LATENT"],
+    [16, 11, 0, 12, 0, "LATENT"],
+    [17, 12, 0, 13, 0, "IMAGE"]
+  ],
+  "groups": [],
+  "config": {},
+  "version": 0.4
+}

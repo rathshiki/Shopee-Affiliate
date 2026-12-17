@@ -246,42 +246,343 @@
     }
 
     if (msg && msg.type === "EXTRACT_AFFILIATE_OFFER_DETAIL") {
-      // Attempt to extract personal affiliate shortlink or product URL from /offer/product_offer/<item_id>
+      // Automate Shopee "ลิงก์ข้อเสนอสินค้า" modal -> ขั้นกว่า -> generate 2 short links (Sub_id 2 = Shopee & FB)
       (async () => {
-        try {
-          const findShortlink = () => {
-            const text = document.body ? document.body.innerText : "";
-            const m = text.match(/https:\/\/s\.shopee\.co\.th\/[A-Za-z0-9_-]+/);
-            if (m) return m[0];
-            const inputs = Array.from(document.querySelectorAll("input, textarea"));
-            for (const inp of inputs) {
-              if (inp.value && inp.value.includes("s.shopee.co.th")) return inp.value.trim();
-            }
-            return null;
-          };
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const SHORTLINK_RE = /https:\/\/(?:s\.shopee\.co\.th|shp\.ee)\/[A-Za-z0-9_-]+/;
+        const stepLog = [];
 
-          let shortlink = findShortlink();
-          if (!shortlink) {
-            // Try clicking "Get Link" / "รับลิงก์" button if present on offer detail page
-            const buttons = Array.from(document.querySelectorAll("button"));
-            const getLinkBtn = buttons.find((b) =>
-              /รับลิงก์|Get\s*Link|คัดลอกลิงก์|Copy\s*Link/i.test(b.innerText || "")
-            );
-            if (getLinkBtn) {
-              getLinkBtn.click();
-              await new Promise((r) => setTimeout(r, 1500));
-              shortlink = findShortlink();
+        const isVisible = (el) => {
+          if (!el) return false;
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") {
+            return false;
+          }
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        };
+
+        const waitForCondition = async (fn, timeoutMs = 8000, intervalMs = 250) => {
+          const started = Date.now();
+          while (Date.now() - started < timeoutMs) {
+            const res = fn();
+            if (res) return res;
+            await sleep(intervalMs);
+          }
+          return null;
+        };
+
+        const setReactInputValue = (el, value) => {
+          if (!el) return;
+          el.focus();
+          const proto =
+            el.tagName === "TEXTAREA"
+              ? window.HTMLTextAreaElement.prototype
+              : window.HTMLInputElement.prototype;
+          const desc = Object.getOwnPropertyDescriptor(proto, "value");
+          if (desc && desc.set) {
+            desc.set.call(el, value);
+          } else {
+            el.value = value;
+          }
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          el.dispatchEvent(new Event("blur", { bubbles: true }));
+        };
+
+        const findOfferModal = () => {
+          const dialogs = Array.from(
+            document.querySelectorAll('[role="dialog"], .ant-modal, .ant-modal-content, .shopee-modal')
+          ).filter((el) => !el.closest("#avs-floating-panel") && isVisible(el));
+
+          for (const dlg of dialogs) {
+            const txt = dlg.innerText || "";
+            if (
+              txt.includes("ลิงก์ข้อเสนอสินค้า") ||
+              txt.includes("ลิ้งก์ข้อเสนอสินค้า") ||
+              txt.includes("กรุณาคัดลอกลิงก์สั้น") ||
+              txt.includes("กรุณาคัดลอกลิ้งก์สั้น") ||
+              (txt.includes("Sub_id") && (txt.includes("เพิ่มการเชื่อมโยง") || txt.includes("มาตรฐาน")))
+            ) {
+              return dlg;
             }
           }
 
+          // Fallback: locate via heading text
+          const nodes = Array.from(document.querySelectorAll("div, section")).filter(
+            (el) => !el.closest("#avs-floating-panel") && isVisible(el)
+          );
+          let best = null;
+          for (const el of nodes) {
+            const txt = el.innerText || "";
+            if (
+              (txt.includes("ลิงก์ข้อเสนอสินค้า") || txt.includes("ลิ้งก์ข้อเสนอสินค้า")) &&
+              (txt.includes("Sub_id") || txt.includes("เพิ่มการเชื่อมโยง"))
+            ) {
+              if (!best || (el.innerText.length <= best.innerText.length && el.querySelectorAll("input").length >= 1)) {
+                best = el;
+              }
+            }
+          }
+          return best;
+        };
+
+        const collectVisibleButtons = () => {
+          return Array.from(
+            document.querySelectorAll('button, a, [role="button"], [class*="btn"], [class*="button"]')
+          )
+            .filter((el) => !el.closest("#avs-floating-panel") && isVisible(el))
+            .map((el) => ({
+              el,
+              tag: el.tagName,
+              text: (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim(),
+            }))
+            .filter((item) => item.text.length > 0 && item.text.length <= 60);
+        };
+
+        const findGetLinkButton = () => {
+          const items = collectVisibleButtons();
+          const preferred =
+            items.find((i) =>
+              /^(?:เอา|รับ)\s*(?:ลิงก์|ลิ้งก์)(?:เลย|สินค้า|ข้อเสนอ)?$|^Get\s*Link$/i.test(i.text)
+            ) ||
+            items.find((i) =>
+              /(?:เอา|รับ|สร้าง)\s*(?:ลิงก์|ลิ้งก์)|Get\s*Link|แชร์รับ|แชร์เลย|คัดลอก\s*(?:ลิงก์|ลิ้งก์)|Copy\s*Link/i.test(
+                i.text
+              )
+            );
+          if (preferred) {
+            return preferred.el.closest('button, a, [role="button"]') || preferred.el;
+          }
+          return null;
+        };
+
+        const findSubIdInput = (modal, index) => {
+          const labelRe = new RegExp(`Sub_?id\\s*${index}\\b`, "i");
+          const candidates = Array.from(modal.querySelectorAll("label, span, div, p")).filter(
+            (el) => {
+              const t = (el.innerText || "").trim();
+              return t.length <= 40 && labelRe.test(t);
+            }
+          );
+          for (const lbl of candidates) {
+            let parent = lbl.parentElement;
+            for (let depth = 0; depth < 4 && parent && parent !== modal; depth++) {
+              const inputs = Array.from(
+                parent.querySelectorAll('input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"])')
+              ).filter(isVisible);
+              if (inputs.length === 1) {
+                return inputs[0];
+              }
+              parent = parent.parentElement;
+            }
+          }
+
+          const allInputs = Array.from(
+            modal.querySelectorAll('input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"])')
+          ).filter(isVisible);
+
+          if (index === 1) {
+            const byPlaceholder = allInputs.find((inp) => /SportShoes/i.test(inp.placeholder || ""));
+            if (byPlaceholder) return byPlaceholder;
+          }
+          const byAttr = allInputs.find((inp) =>
+            new RegExp(`sub_?id_?${index}|subId${index}`, "i").test(
+              `${inp.id || ""} ${inp.name || ""} ${inp.getAttribute("aria-label") || ""}`
+            )
+          );
+          if (byAttr) return byAttr;
+
+          return allInputs[index - 1] || null;
+        };
+
+        const readModalShortlink = (modal) => {
+          if (!modal) return null;
+          const fields = Array.from(modal.querySelectorAll("textarea, input"));
+          for (const f of fields) {
+            const val = (f.value || "").trim();
+            const m = val.match(SHORTLINK_RE);
+            if (m) return m[0];
+          }
+          const txtMatch = (modal.innerText || "").match(SHORTLINK_RE);
+          return txtMatch ? txtMatch[0] : null;
+        };
+
+        const findGenerateLinkButton = (modal) => {
+          const btns = Array.from(modal.querySelectorAll('button, [role="button"]')).filter(isVisible);
+          return (
+            btns.find((b) => /เพิ่มการเชื่อมโยง|Add\s*Tracking|Generate|Confirm/i.test((b.innerText || "").trim())) ||
+            btns.find((b) => {
+              const t = (b.innerText || "").trim();
+              return t.length > 0 && !/คัดลอก|Copy|ยกเลิก|Cancel|ปิด|Close|×/i.test(t);
+            }) ||
+            null
+          );
+        };
+
+        const selectAdvancedMode = async (modal) => {
+          const radioEls = Array.from(
+            modal.querySelectorAll('label, [role="radio"], .ant-radio-wrapper, span, div')
+          ).filter((el) => {
+            if (!isVisible(el)) return false;
+            const t = (el.innerText || "").trim();
+            return t.length <= 30 && /^(ขั้นกว่า|Advanced)$/i.test(t);
+          });
+
+          const targets =
+            radioEls.length > 0
+              ? radioEls
+              : Array.from(modal.querySelectorAll('label, [role="radio"], .ant-radio-wrapper')).filter(
+                  (el) => isVisible(el) && /ขั้นกว่า|Advanced/i.test(el.innerText || "")
+                );
+
+          stepLog.push(`adv_targets:${targets.length}`);
+          const clickedContainers = new Set();
+          for (const target of targets) {
+            const clickable = target.closest('label, [role="radio"], .ant-radio-wrapper') || target;
+            if (clickedContainers.has(clickable)) continue;
+            clickedContainers.add(clickable);
+            clickable.click();
+            const radioInput =
+              clickable.querySelector('input[type="radio"]') ||
+              target.querySelector('input[type="radio"]');
+            if (radioInput && !radioInput.checked) {
+              radioInput.click();
+            }
+          }
+
+          return await waitForCondition(() => findSubIdInput(modal, 1) && findSubIdInput(modal, 2), 4500, 200);
+        };
+
+        const generateLinkWithSubIds = async (modal, subId1, subId2, previousLink) => {
+          const sub1Input = findSubIdInput(modal, 1);
+          const sub2Input = findSubIdInput(modal, 2);
+          if (!sub1Input || !sub2Input) {
+            stepLog.push(`missing_inputs:${subId2}`);
+            return null;
+          }
+
+          setReactInputValue(sub1Input, subId1);
+          await sleep(120);
+          setReactInputValue(sub2Input, subId2);
+          await sleep(180);
+
+          const genBtn = findGenerateLinkButton(modal);
+          if (!genBtn) {
+            stepLog.push(`missing_gen_btn:${subId2}`);
+            return null;
+          }
+          genBtn.click();
+
+          const started = Date.now();
+          let retriedClick = false;
+          while (Date.now() - started < 8500) {
+            await sleep(300);
+            const link = readModalShortlink(modal);
+            if (link && (!previousLink || link !== previousLink)) {
+              stepLog.push(`ok:${subId2}`);
+              return link;
+            }
+            if (!retriedClick && Date.now() - started > 3800) {
+              retriedClick = true;
+              const freshSub1 = findSubIdInput(modal, 1);
+              const freshSub2 = findSubIdInput(modal, 2);
+              if (freshSub1) setReactInputValue(freshSub1, subId1);
+              if (freshSub2) setReactInputValue(freshSub2, subId2);
+              await sleep(120);
+              const freshBtn = findGenerateLinkButton(modal);
+              if (freshBtn) freshBtn.click();
+            }
+          }
+          stepLog.push(`timeout:${subId2}`);
+          return null;
+        };
+
+        try {
+          const href = window.location.href || "";
+          if (href.includes("/login") || href.includes("/verify") || href.includes("captcha")) {
+            sendResponse({
+              ok: false,
+              captcha_required: true,
+              captcha_url: href,
+              error_message: "Shopee Affiliate ต้องการการล็อกอินหรือยืนยัน CAPTCHA",
+            });
+            return;
+          }
+
+          const cleanSubId1 =
+            String(msg.sub_id_1 || "ShopeeProduct")
+              .replace(/[^a-zA-Z0-9]/g, "")
+              .slice(0, 40) || "ShopeeProduct";
+
+          let modal = findOfferModal();
+          if (!modal) {
+            const matchOrBtn = await waitForCondition(() => findOfferModal() || findGetLinkButton(), 10000, 300);
+            modal = findOfferModal();
+            if (!modal && matchOrBtn && matchOrBtn.tagName) {
+              const btnText = (matchOrBtn.innerText || "").replace(/\s+/g, " ").trim();
+              stepLog.push(`clicked_btn:${btnText.slice(0, 30)}`);
+              matchOrBtn.click();
+              modal = await waitForCondition(() => findOfferModal(), 7000, 250);
+            } else if (!modal) {
+              stepLog.push("no_get_link_btn_found");
+            }
+          } else {
+            stepLog.push("modal_already_open");
+          }
+
+          let linkShopee = null;
+          let linkFb = null;
+
+          if (modal) {
+            stepLog.push("modal_opened");
+            const inputsReady = await selectAdvancedMode(modal);
+            if (inputsReady) {
+              stepLog.push("inputs_ready");
+              linkShopee = await generateLinkWithSubIds(modal, cleanSubId1, "Shopee", null);
+              await sleep(450);
+              linkFb = await generateLinkWithSubIds(modal, cleanSubId1, "FB", linkShopee);
+            } else {
+              stepLog.push("inputs_not_found");
+            }
+          } else {
+            stepLog.push("modal_not_opened");
+          }
+
+          const fallbackMatch = (document.body ? document.body.innerText : "").match(SHORTLINK_RE);
+          const fallbackLink = (modal ? readModalShortlink(modal) : null) || (fallbackMatch ? fallbackMatch[0] : null);
           const shopLinkEl = document.querySelector('a[href*="shopee.co.th/product/"], a[href*="-i."]');
+
+          const debugInfo = {
+            extension_version: "1.1.2",
+            page_url: href,
+            page_title: document.title || "",
+            modal_found: Boolean(modal),
+            modal_preview: modal ? (modal.innerText || "").replace(/\s+/g, " ").trim().slice(0, 220) : "",
+            step_log: stepLog,
+            visible_buttons: collectVisibleButtons().slice(0, 25).map((b) => `${b.tag}:${b.text}`),
+          };
+
           sendResponse({
             ok: true,
-            affiliate_link: shortlink,
+            affiliate_link: linkShopee || linkFb || fallbackLink,
+            affiliate_link_shopee: linkShopee || null,
+            affiliate_link_fb: linkFb || null,
+            sub_id_1: cleanSubId1,
             product_url: shopLinkEl ? shopLinkEl.href : null,
+            debug_info: debugInfo,
           });
         } catch (err) {
-          sendResponse({ ok: false, error: err.message });
+          sendResponse({
+            ok: false,
+            error: err.message,
+            debug_info: {
+              extension_version: "1.1.0",
+              page_url: window.location.href || "",
+              step_log: stepLog,
+              exception: err.message,
+            },
+          });
         }
       })();
       return true;

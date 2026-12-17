@@ -8,6 +8,7 @@ from backend.models import Product, ProductAsset, Project
 from backend.services.gemini_client import (
     InsufficientCreditsOrQuotaError,
     classify_gemini_error,
+    generate_content_with_retry,
     get_genai_client,
     get_text_model,
     parse_json_response,
@@ -140,13 +141,15 @@ Ensure `storyboard_3shot` has EXACTLY 3 shots (10-15s total), and `storyboard_mu
 
     try:
         print(f"[Phase2][Director] Project #{project.id}: generating voiceover + 3-Shot & Multi-Shot (model={model})", flush=True)
-        resp = client.models.generate_content(
+        resp = await generate_content_with_retry(
+            client=client,
             model=model,
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 temperature=0.4,
             ),
+            step="director_script",
         )
         data = parse_json_response(resp.text)
         print(f"[Phase2][Director] Project #{project.id}: Director storyboards completed", flush=True)
@@ -264,13 +267,15 @@ Output strictly valid JSON:
 
     try:
         print(f"[Phase2][CustomScript] Project #{project.id}: parsing custom script into 3-Shot & Multi-Shot (model={model})", flush=True)
-        resp = client.models.generate_content(
+        resp = await generate_content_with_retry(
+            client=client,
             model=model,
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 temperature=0.3,
             ),
+            step="custom_script",
         )
         data = parse_json_response(resp.text)
         print(f"[Phase2][CustomScript] Project #{project.id}: Custom script storyboards completed", flush=True)
@@ -293,6 +298,89 @@ Output strictly valid JSON:
         "storyboard_3shot": shots_3,
         "storyboard_multishot": shots_multi,
     }
+
+
+async def draft_custom_script_with_gemini(
+    db: Session,
+    project: Project,
+    style: str = "รีวิวป้ายยาแบบเพื่อนเล่า (เป็นกันเอง)",
+    length_hint: str = "short_15s",
+    notes: Optional[str] = None,
+) -> str:
+    """Draft a clean, natural Thai voiceover script for the user to edit in Custom Script Mode."""
+    client = get_genai_client(db)
+    model = get_text_model(db)
+    context = _build_product_context(project)
+    visual_preset = project.visual_preset or "Full Review Showcase"
+
+    length_desc = {
+        "short_15s": "ความยาวสั้น ~12-18 วินาที (ประมาณ 3-5 ประโยคสั้นๆ กระชับ เหมาะกับคลิป 3-Shot)",
+        "medium_25s": "ความยาวกลาง ~22-30 วินาที (ประมาณ 5-7 ประโยค เล่าจุดเด่นครบ เหมาะกับคลิป 5-6 ช็อต)",
+        "detailed_40s": "ความยาวละเอียด ~35-45 วินาที (ประมาณ 7-10 ประโยค ครบทั้ง Hook ปัญหา สเปก วิธีใช้ และปิดการขาย)",
+    }.get(length_hint, "ความยาวสั้น ~15-25 วินาที (ประมาณ 4-6 ประโยค)")
+
+    extra_notes = (notes or "").strip() or "ไม่มีคำสั่งเพิ่มเติม — เน้นจุดขายจริงของสินค้าให้น่ากดตะกร้า"
+
+    prompt = f"""คุณคือนักเขียนบทคลิปสั้นป้ายยา Shopee Affiliate มืออาชีพในไทย
+จงเขียนบทพูดพากย์เสียงภาษาไทยสำหรับสินค้าด้านล่าง เพื่อนำไปวางในช่อง Custom Script ให้ผู้ใช้แก้ไขหรือเอาไปพากย์ต่อได้ทันที
+
+ข้อมูลสินค้า:
+{context}
+
+สไตล์คลิป (Visual Preset): {visual_preset}
+สไตล์การพูดที่ผู้ใช้เลือก: {style}
+ความยาวที่ต้องการ: {length_desc}
+จุดเน้นเพิ่มเติมจากผู้ใช้: {extra_notes}
+
+กติกาการเขียนบท (สำคัญมาก):
+1. เขียนเฉพาะ "คำพูดจริง" ที่ใช้พากย์เสียง เรียงบรรทัดละ 1 ประโยคสั้นๆ ชัดๆ อ่านเป็นธรรมชาติเหมือนคนไทยพูดจริง (เช่น "ใครเจอปัญหา...", "ตัวนี้บอกเลยว่า...", "พิกัดอยู่ในตะกร้าซ้ายล่างเลย")
+2. ห้ามใส่ป้ายกำกับฉากหรือคำอธิบายในวงเล็บ เช่น ห้ามเขียน [Shot 1], [Hook], (ยิ้ม), (เสียงเพลง), เครื่องหมาย * หรือ - นำหน้าบรรทัด
+3. ระวังการเว้นวรรคภาษาไทย: ห้ามเว้นวรรคซ้ำซ้อนหรือเว้นวรรคกลางคำ ให้เว้นวรรคเฉพาะจุดแบ่งจังหวะหายใจสั้นๆ เพื่อให้ TTS อ่านลื่นไม่สะดุด
+4. ปิดท้ายด้วย Call-to-Action ชวนกดตะกร้าซ้ายล่างอย่างเป็นธรรมชาติ
+
+ตอบเป็น JSON เท่านั้น:
+{{
+  "custom_script": "ประโยคที่ 1\\nประโยคที่ 2\\nประโยคที่ 3..."
+}}"""
+
+    try:
+        print(
+            f"[Phase2][DraftScript] Project #{project.id}: drafting Thai custom script (model={model}, style={style})",
+            flush=True,
+        )
+        resp = await generate_content_with_retry(
+            client=client,
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.6,
+            ),
+            step="draft_custom_script",
+        )
+        data = parse_json_response(resp.text)
+        print(f"[Phase2][DraftScript] Project #{project.id}: script draft completed", flush=True)
+    except Exception as exc:
+        classified = classify_gemini_error(exc, step="draft_custom_script")
+        if classified is not exc:
+            raise classified
+        raise
+
+    raw_script = str(data.get("custom_script") or "").strip()
+    if not raw_script:
+        raise ValueError("Gemini ไม่ได้ส่งข้อความบทพากย์กลับมา กรุณาลองกดใหม่อีกครั้ง")
+
+    # Normalize lines cleanly
+    cleaned_lines = [line.strip().lstrip("-• ").strip() for line in raw_script.splitlines() if line.strip()]
+    final_script = "\n".join(cleaned_lines)
+
+    project.custom_script = final_script
+    if project.status not in ("rendering",):
+        project.status = "ready_for_script"
+    project.error_message = None
+    db.commit()
+    db.refresh(project)
+    return final_script
 
 
 def _normalize_shots(shots: list[Any], allow_voiceover: bool) -> list[dict[str, Any]]:

@@ -64,6 +64,9 @@ class ProductOut(BaseModel):
     cover_image_url: Optional[str] = None
     product_url: Optional[str] = None
     affiliate_link: Optional[str] = None
+    affiliate_link_shopee: Optional[str] = None
+    affiliate_link_fb: Optional[str] = None
+    affiliate_sub_id_1: Optional[str] = None
     description: Optional[str] = None
     specs: Optional[Any] = None
     gallery_images: list[str] = Field(default_factory=list)
@@ -87,11 +90,15 @@ class ProjectFromProductCreate(BaseModel):
     auto_pipeline_mode: str = "auto"
     audio_mode: str = "auto"
     visual_preset: str = "Full Review Showcase"
+    force_new: bool = False
 
 
 class ProjectUpdate(BaseModel):
     name: Optional[str] = None
     affiliate_link: Optional[str] = None
+    affiliate_link_shopee: Optional[str] = None
+    affiliate_link_fb: Optional[str] = None
+    affiliate_sub_id_1: Optional[str] = None
     audio_mode: Optional[str] = None
     visual_preset: Optional[str] = None
     custom_script: Optional[str] = None
@@ -103,8 +110,19 @@ class CustomScriptGenerateRequest(BaseModel):
     custom_script: str
 
 
+class DraftCustomScriptRequest(BaseModel):
+    style: str = "รีวิวป้ายยาแบบเพื่อนเล่า (เป็นกันเอง)"
+    length_hint: str = "short_15s"  # "short_15s" | "medium_25s" | "detailed_40s"
+    notes: Optional[str] = None
+
+
 class AssetPinUpdateRequest(BaseModel):
     is_pinned: bool
+
+
+class FetchAffiliateLinksRequest(BaseModel):
+    sub_id_1: Optional[str] = None
+    links_only: Optional[bool] = None
 
 
 class ManualFallbackScrapeInput(BaseModel):
@@ -126,6 +144,9 @@ class ProjectOut(BaseModel):
     status: str
     source_input_url: Optional[str] = None
     affiliate_link: Optional[str] = None
+    affiliate_link_shopee: Optional[str] = None
+    affiliate_link_fb: Optional[str] = None
+    affiliate_sub_id_1: Optional[str] = None
     audio_mode: str
     visual_preset: str
     custom_script: Optional[str] = None
@@ -187,6 +208,8 @@ class AppSettingsOut(BaseModel):
     gemini_text_model: str
     gemini_image_model: str
     gemini_video_model: str = "veo-3.1-fast-generate-preview"
+    comfyui_url: str = "http://127.0.0.1:8188"
+    comfyui_dir: str = ""
     video_budget_tier: str = "veo_fast"
     execution_mode: str
 
@@ -197,6 +220,8 @@ class AppSettingsUpdate(BaseModel):
     gemini_image_model: Optional[str] = None
     gemini_video_model: Optional[str] = None
     fal_api_key: Optional[str] = None
+    comfyui_url: Optional[str] = None
+    comfyui_dir: Optional[str] = None
     video_budget_tier: Optional[str] = None
     execution_mode: Optional[str] = None
 
@@ -211,6 +236,19 @@ class VideoBudgetTierOut(BaseModel):
     est_usd_per_sec: float
     est_thb_per_5s: float
     description: str
+
+
+class ComfyUIStatusOut(BaseModel):
+    installed: bool
+    running: bool
+    comfyui_url: str
+    comfyui_dir: Optional[str] = None
+    model_ready: bool = False
+    model_name: Optional[str] = None
+    has_gguf_node: bool = False
+    has_vhs_node: bool = False
+    workflow_file: str = "affiliate_wan21_i2v_9x16.json"
+    note: str = ""
 
 
 class GenerateShotVideosRequest(BaseModel):

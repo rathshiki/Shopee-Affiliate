@@ -15,6 +15,7 @@ import type {
   TTSVoiceItem,
   TextStyleConfig,
   VideoBudgetTier,
+  ComfyUIStatus,
 } from "./types";
 
 export const API_BASE =
@@ -114,9 +115,23 @@ export async function listProducts(params: {
 }
 
 export async function fetchProductDetails(
-  productId: number
-): Promise<{ status: string; extension_connected: boolean; job: ExtensionJob }> {
-  return apiFetch(`/api/products/${productId}/fetch-details`, { method: "POST" });
+  productId: number,
+  body?: { sub_id_1?: string; links_only?: boolean }
+): Promise<{ status: string; extension_connected: boolean; sub_id_1?: string; job: ExtensionJob }> {
+  return apiFetch(`/api/products/${productId}/fetch-details`, {
+    method: "POST",
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+export async function fetchProjectAffiliateLinks(
+  projectId: number,
+  body?: { sub_id_1?: string; links_only?: boolean }
+): Promise<{ status: string; extension_connected: boolean; sub_id_1?: string; job: ExtensionJob }> {
+  return apiFetch(`/api/projects/${projectId}/fetch-affiliate-links`, {
+    method: "POST",
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
 }
 
 export async function listProjects(): Promise<Project[]> {
@@ -145,6 +160,7 @@ export async function createManualLinkProject(body: {
 export async function createProjectFromProduct(body: {
   product_id: number;
   auto_pipeline_mode?: string;
+  force_new?: boolean;
 }): Promise<Project> {
   return apiFetch<Project>("/api/projects/from-product", {
     method: "POST",
@@ -159,6 +175,9 @@ export async function updateProject(
       Project,
       | "name"
       | "affiliate_link"
+      | "affiliate_link_shopee"
+      | "affiliate_link_fb"
+      | "affiliate_sub_id_1"
       | "audio_mode"
       | "visual_preset"
       | "custom_script"
@@ -201,6 +220,8 @@ export async function updateAppSettings(body: {
   gemini_image_model?: string;
   gemini_video_model?: string;
   fal_api_key?: string;
+  comfyui_url?: string;
+  comfyui_dir?: string;
   video_budget_tier?: string;
   execution_mode?: ExecutionMode;
 }): Promise<AppSettings> {
@@ -268,6 +289,20 @@ export async function uploadShotKeyframe(
   return res.json();
 }
 
+export async function draftCustomScript(
+  projectId: number,
+  body: {
+    style: string;
+    length_hint: string;
+    notes?: string;
+  }
+): Promise<Project> {
+  return apiFetch<Project>(`/api/projects/${projectId}/draft-custom-script`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 export async function generateFromCustomScript(
   projectId: number,
   customScript: string
@@ -291,13 +326,8 @@ export async function setHeroAsset(assetId: number): Promise<ProductAsset> {
   });
 }
 
-export async function uploadReferenceAsset(
-  projectId: number,
-  file: File
-): Promise<ProductAsset> {
-  const form = new FormData();
-  form.append("file", file);
-  const res = await fetch(`${API_BASE}/api/projects/${projectId}/assets/upload`, {
+async function _postFormData<T>(path: string, form: FormData): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
     body: form,
   });
@@ -310,6 +340,29 @@ export async function uploadReferenceAsset(
     throw new Error(detail);
   }
   return res.json();
+}
+
+export async function uploadReferenceAsset(
+  projectId: number,
+  file: File
+): Promise<ProductAsset> {
+  const form = new FormData();
+  form.append("file", file);
+  return _postFormData<ProductAsset>(`/api/projects/${projectId}/assets/upload`, form);
+}
+
+export async function uploadReferenceAssetsBatch(
+  projectId: number,
+  files: File[]
+): Promise<ProductAsset[]> {
+  const form = new FormData();
+  for (const file of files) {
+    form.append("files", file);
+  }
+  return _postFormData<ProductAsset[]>(
+    `/api/projects/${projectId}/assets/upload-batch`,
+    form
+  );
 }
 
 // Phase 3 APIs
@@ -340,6 +393,10 @@ export async function regenerateShot(
 
 export async function listVideoTiers(): Promise<VideoBudgetTier[]> {
   return apiFetch<VideoBudgetTier[]>("/api/projects/video-tiers");
+}
+
+export async function getComfyuiStatus(): Promise<ComfyUIStatus> {
+  return apiFetch<ComfyUIStatus>("/api/projects/comfyui-status");
 }
 
 export async function generateShotVideos(

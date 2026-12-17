@@ -72,7 +72,10 @@ def _build_production_sheet_md(project: Project) -> str:
         "## 1. ข้อมูลสินค้าและลิงก์ Affiliate",
         f"- **Project ID:** #{project.id}",
         f"- **Platform:** {project.platform}",
-        f"- **Affiliate Link:** {project.affiliate_link or '-'}",
+        f"- **Sub_id 1:** {project.affiliate_sub_id_1 or '-'}",
+        f"- **Affiliate Link (Shopee):** {project.affiliate_link_shopee or '-'}",
+        f"- **Affiliate Link (FB):** {project.affiliate_link_fb or '-'}",
+        f"- **Affiliate Link (Default):** {project.affiliate_link or '-'}",
         f"- **Product URL:** {product.product_url if product else '-'}",
         f"- **Price:** {product.price_text or (f'฿{product.price}' if product and product.price else '-')}",
         f"- **Visual Preset:** {project.visual_preset}",
@@ -147,16 +150,26 @@ def export_project_pack(db: Session, project: Project) -> dict[str, Any]:
     exported_files: list[str] = []
 
     # 1. Copy pinned product reference images (Hero #1 first)
-    all_assets = (
-        db.query(ProductAsset)
-        .filter(
+    ref_query = db.query(ProductAsset).filter(
+        ProductAsset.source_type.in_(["gallery", "upload", "search"])
+    )
+    if project.product_id is not None:
+        ref_query = ref_query.filter(
             (ProductAsset.project_id == project.id)
-            | ((ProductAsset.product_id == project.product_id) & (ProductAsset.product_id.isnot(None)))
+            | (ProductAsset.product_id == project.product_id)
         )
+    else:
+        ref_query = ref_query.filter(ProductAsset.project_id == project.id)
+    ref_assets = ref_query.order_by(ProductAsset.id.asc()).all()
+
+    # Keep keyframes, shot videos, and final videos strictly scoped to this project.id
+    project_assets = (
+        db.query(ProductAsset)
+        .filter(ProductAsset.project_id == project.id)
+        .order_by(ProductAsset.id.asc())
         .all()
     )
 
-    ref_assets = [a for a in all_assets if a.source_type in ("gallery", "upload", "search")]
     pinned_refs = [a for a in ref_assets if a.is_pinned] or ref_assets
     pinned_refs.sort(
         key=lambda x: (1 if x.is_hero else 0, x.clarity_score if x.clarity_score is not None else 0.0),
@@ -175,7 +188,7 @@ def export_project_pack(db: Session, project: Project) -> dict[str, Any]:
         exported_files.append(f"01_product_refs/{dest_name}")
 
     # 2. Copy 9:16 Keyframes (both AI-generated and user-uploaded)
-    kf_assets = [a for a in all_assets if a.source_type == "generated_keyframe"]
+    kf_assets = [a for a in project_assets if a.source_type == "generated_keyframe"]
     for asset in kf_assets:
         src = resolve_asset_path(asset.local_path, asset.public_url)
         if not src or not src.exists():
@@ -191,7 +204,7 @@ def export_project_pack(db: Session, project: Project) -> dict[str, Any]:
             exported_files.append(f"02_keyframes_multishot/{dest_name}")
 
     # 2b. Copy uploaded shot video clips & 5. final rendered 9:16 videos
-    shot_video_assets = [a for a in all_assets if a.source_type == "shot_video"]
+    shot_video_assets = [a for a in project_assets if a.source_type == "shot_video"]
     for asset in shot_video_assets:
         src = resolve_asset_path(asset.local_path, asset.public_url)
         if not src or not src.exists():
@@ -206,7 +219,7 @@ def export_project_pack(db: Session, project: Project) -> dict[str, Any]:
             shutil.copy2(src, vid_multi_dir / dest_name)
             exported_files.append(f"02_videos_multishot/{dest_name}")
 
-    final_video_assets = [a for a in all_assets if a.source_type == "final_video"]
+    final_video_assets = [a for a in project_assets if a.source_type == "final_video"]
     for asset in final_video_assets:
         src = resolve_asset_path(asset.local_path, asset.public_url)
         if not src or not src.exists():

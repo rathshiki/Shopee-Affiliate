@@ -1,8 +1,10 @@
+import asyncio
 import json
 import re
 from typing import Any, Optional
 
 from google import genai
+from google.genai import types
 from sqlalchemy.orm import Session
 
 from backend.services.settings_service import get_effective_settings
@@ -19,6 +21,18 @@ class InsufficientCreditsOrQuotaError(Exception):
         self.code = "INSUFFICIENT_CREDITS_OR_QUOTA"
 
 
+def _is_transient_unavailable(exc: Exception) -> bool:
+    status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    msg = (str(exc) or "").lower()
+    return (
+        status_code in (500, 502, 503, 504)
+        or "503" in msg
+        or "unavailable" in msg
+        or "high demand" in msg
+        or "overloaded" in msg
+    )
+
+
 def classify_gemini_error(exc: Exception, step: str = "gemini") -> Exception:
     if isinstance(exc, InsufficientCreditsOrQuotaError):
         return exc
@@ -26,6 +40,12 @@ def classify_gemini_error(exc: Exception, step: str = "gemini") -> Exception:
     status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
     msg = str(exc) or ""
     lower = msg.lower()
+
+    if _is_transient_unavailable(exc):
+        return ValueError(
+            f"เซิร์ฟเวอร์ Google Gemini กำลังมีผู้ใช้งานหนาแน่นชั่วคราว (503 UNAVAILABLE ในขั้น {step}) — "
+            "กรุณากดลองใหม่อีกครั้ง หรือเปลี่ยนโมเดลข้อความใน 'ตั้งค่า API & โหมดทำงาน' (เช่น gemini-2.5-flash)"
+        )
 
     if status_code == 404 or "not_found" in lower or "is no longer available" in lower:
         return ValueError(
@@ -124,3 +144,62 @@ def parse_json_response(raw_text: str) -> Any:
         if obj_match:
             return json.loads(obj_match.group(1))
         raise
+
+
+DEFAULT_TEXT_FALLBACK_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash",
+]
+
+
+async def generate_content_with_retry(
+    client: genai.Client,
+    model: str,
+    contents: Any,
+    config: Optional[types.GenerateContentConfig] = None,
+    step: str = "gemini",
+    fallback_models: Optional[list[str]] = None,
+) -> Any:
+    """Call generate_content with retry + fallback model switching on 503 high-demand spikes."""
+    candidates = [model]
+    for fb in (fallback_models if fallback_models is not None else DEFAULT_TEXT_FALLBACK_MODELS):
+        if fb and fb not in candidates:
+            candidates.append(fb)
+
+    last_exc: Optional[Exception] = None
+    for idx, cand_model in enumerate(candidates):
+        # Retry primary model twice on transient 503 before falling back to alternate models
+        attempts = 2 if idx == 0 else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                kwargs: dict[str, Any] = {"model": cand_model, "contents": contents}
+                if config is not None:
+                    kwargs["config"] = config
+                return await asyncio.to_thread(client.models.generate_content, **kwargs)
+            except Exception as exc:
+                last_exc = exc
+                classified = classify_gemini_error(exc, step=step)
+                if isinstance(classified, InsufficientCreditsOrQuotaError):
+                    raise classified
+                # On primary model 503, pause briefly and retry or fall back
+                if _is_transient_unavailable(exc):
+                    print(
+                        f"[Gemini][Retry] step={step} model={cand_model} attempt={attempt} hit 503/unavailable; trying next...",
+                        flush=True,
+                    )
+                    await asyncio.sleep(1.2)
+                    continue
+                # On fallback candidate 404 (not available on tier), skip to next fallback
+                if idx > 0 and ("404" in str(exc) or "not_found" in str(exc).lower()):
+                    break
+                if classified is not exc:
+                    raise classified
+                raise
+
+    if last_exc is not None:
+        classified = classify_gemini_error(last_exc, step=step)
+        if classified is not last_exc:
+            raise classified
+        raise last_exc
+    raise RuntimeError("Gemini call failed without exception")

@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     GEMINI_IMAGE_MODEL: str = "gemini-2.5-flash-image"
     GEMINI_VIDEO_MODEL: str = "veo-3.1-fast-generate-preview"
     FAL_API_KEY: str = ""
+    COMFYUI_URL: str = "http://127.0.0.1:8188"
+    COMFYUI_DIR: str = ""
 
     BACKEND_HOST: str = "127.0.0.1"
     BACKEND_PORT: int = 8000

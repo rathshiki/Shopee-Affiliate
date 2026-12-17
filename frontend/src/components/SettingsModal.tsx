@@ -58,6 +58,8 @@ export default function SettingsModal({ open, onClose, onSaved }: SettingsModalP
   const [textModel, setTextModel] = useState("gemini-3.5-flash-lite");
   const [imageModel, setImageModel] = useState("gemini-2.5-flash-image");
   const [videoModel, setVideoModel] = useState("veo-3.1-fast-generate-preview");
+  const [comfyUrl, setComfyUrl] = useState("http://127.0.0.1:8188");
+  const [comfyDir, setComfyDir] = useState("");
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("auto_fallback");
 
   const [testResult, setTestResult] = useState<{
@@ -78,6 +80,8 @@ export default function SettingsModal({ open, onClose, onSaved }: SettingsModalP
         setTextModel(s.gemini_text_model || "gemini-3.5-flash-lite");
         setImageModel(s.gemini_image_model || "gemini-2.5-flash-image");
         setVideoModel(s.gemini_video_model || "veo-3.1-fast-generate-preview");
+        setComfyUrl(s.comfyui_url || "http://127.0.0.1:8188");
+        setComfyDir(s.comfyui_dir || "");
         setExecutionMode(s.execution_mode || "auto_fallback");
         setApiKeyInput("");
         setFalKeyInput("");
@@ -133,6 +137,8 @@ export default function SettingsModal({ open, onClose, onSaved }: SettingsModalP
         gemini_image_model: imageModel.trim(),
         gemini_video_model: videoModel.trim(),
         fal_api_key: falKeyInput.trim() || undefined,
+        comfyui_url: comfyUrl.trim() || "http://127.0.0.1:8188",
+        comfyui_dir: comfyDir.trim(),
         execution_mode: executionMode,
       });
       setHasKey(updated.has_api_key);
@@ -380,6 +386,32 @@ export default function SettingsModal({ open, onClose, onSaved }: SettingsModalP
                     {showFalKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">
+                  Pinokio ComfyUI URL
+                </label>
+                <input
+                  type="text"
+                  value={comfyUrl}
+                  onChange={(e) => setComfyUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:8188"
+                  className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-300">
+                  ComfyUI Folder (เว้นว่าง = ตรวจจับ Pinokio อัตโนมัติ)
+                </label>
+                <input
+                  type="text"
+                  value={comfyDir}
+                  onChange={(e) => setComfyDir(e.target.value)}
+                  placeholder="เช่น G:\pinokio\api\comfy.git\app"
+                  className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-orange-500 focus:outline-none"
+                />
               </div>
             </div>
 

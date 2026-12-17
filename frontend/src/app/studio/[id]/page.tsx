@@ -47,13 +47,16 @@ import {
   QuotaError,
   WS_BASE,
   deleteBgm,
+  draftCustomScript,
   exportProjectPack,
+  fetchProjectAffiliateLinks,
   generateFromCustomScript,
   generateKeyframes,
   generateShotVideos,
   generateSingleShotVideo,
   generateTTS,
   getAppSettings,
+  getComfyuiStatus,
   getExtensionStatus,
   getProject,
   listBgm,
@@ -75,7 +78,7 @@ import {
   updateProject,
   updateProjectSrt,
   uploadBgm,
-  uploadReferenceAsset,
+  uploadReferenceAssetsBatch,
   uploadShotKeyframe,
   uploadShotVideo,
 } from "@/lib/api";
@@ -93,6 +96,7 @@ import type {
   TTSVoiceItem,
   TextStyleConfig,
   VideoBudgetTier,
+  ComfyUIStatus,
 } from "@/lib/types";
 
 const VISUAL_PRESETS = [
@@ -119,9 +123,19 @@ export default function StudioProjectPage() {
 
   // Editable studio settings
   const [affiliateLink, setAffiliateLink] = useState("");
+  const [affiliateLinkShopee, setAffiliateLinkShopee] = useState("");
+  const [affiliateLinkFb, setAffiliateLinkFb] = useState("");
+  const [affiliateSubId1, setAffiliateSubId1] = useState("");
   const [audioMode, setAudioMode] = useState("auto");
   const [visualPreset, setVisualPreset] = useState(VISUAL_PRESETS[3]);
   const [customScript, setCustomScript] = useState("");
+  const [draftScriptStyle, setDraftScriptStyle] = useState(
+    "รีวิวป้ายยาแบบเพื่อนเล่า (เป็นกันเอง)"
+  );
+  const [draftScriptLength, setDraftScriptLength] = useState<
+    "short_15s" | "medium_25s" | "detailed_40s"
+  >("short_15s");
+  const [draftScriptNotes, setDraftScriptNotes] = useState("");
 
   // Storyboard tabs & editable state
   const [activeBoardTab, setActiveBoardTab] = useState<"3shot" | "multishot">("3shot");
@@ -136,6 +150,7 @@ export default function StudioProjectPage() {
     "hybrid_hook_demo" | "all_missing" | "all_force"
   >("hybrid_hook_demo");
   const [generatingVideoShotKey, setGeneratingVideoShotKey] = useState<string | null>(null);
+  const [comfyStatus, setComfyStatus] = useState<ComfyUIStatus | null>(null);
 
   // Phase 3: Thai TTS + SRT + Export
   const [ttsMode, setTtsMode] = useState<"3shot" | "multishot" | "custom">("3shot");
@@ -206,19 +221,76 @@ export default function StudioProjectPage() {
   const [fbDesc, setFbDesc] = useState("");
   const [fbImagesText, setFbImagesText] = useState("");
 
+  const lastSavedCustomScriptRef = useRef<string>("");
+
   const syncStateFromProject = useCallback((data: Project) => {
     setProject(data);
     setAffiliateLink(data.affiliate_link || "");
+    setAffiliateLinkShopee(data.affiliate_link_shopee || "");
+    setAffiliateLinkFb(data.affiliate_link_fb || "");
+    setAffiliateSubId1(data.affiliate_sub_id_1 || "");
     setAudioMode(data.audio_mode || "auto");
     setVisualPreset(data.visual_preset || VISUAL_PRESETS[3]);
-    setCustomScript(data.custom_script || "");
-    setShots3(Array.isArray(data.storyboard_3shot) ? data.storyboard_3shot : []);
-    setShotsMulti(Array.isArray(data.storyboard_multishot) ? data.storyboard_multishot : []);
+    const loadedScript = data.custom_script || "";
+    lastSavedCustomScriptRef.current = loadedScript;
+    setCustomScript(loadedScript);
+    const list3 = Array.isArray(data.storyboard_3shot) ? data.storyboard_3shot : [];
+    const listMulti = Array.isArray(data.storyboard_multishot) ? data.storyboard_multishot : [];
+    setShots3(list3);
+    setShotsMulti(listMulti);
     setSrtDraft(data.srt_content || "");
     if (data.status === "captcha_blocked") {
       setShowFallback(true);
     }
+
+    // Restore sentence editor automatically if scripts/storyboards already exist on reopen
+    let derivedMode: "3shot" | "multishot" | "custom" | null = null;
+    let derivedSentences: TTSSentenceItem[] = [];
+    if (list3.some((s) => (s.thai_script_line || "").trim())) {
+      derivedMode = "3shot";
+      derivedSentences = list3
+        .filter((s) => (s.thai_script_line || "").trim())
+        .map((s) => ({
+          text: (s.thai_script_line || "").trim(),
+          pause_sec: 0.3,
+          shot_number: s.shot_number,
+        }));
+    } else if (listMulti.some((s) => (s.thai_script_line || "").trim())) {
+      derivedMode = "multishot";
+      derivedSentences = listMulti
+        .filter((s) => (s.thai_script_line || "").trim())
+        .map((s) => ({
+          text: (s.thai_script_line || "").trim(),
+          pause_sec: 0.3,
+          shot_number: s.shot_number,
+        }));
+    } else if (loadedScript.trim()) {
+      derivedMode = "custom";
+      derivedSentences = loadedScript
+        .split(/\r?\n+/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => ({ text: line, pause_sec: 0.3, shot_number: null }));
+    }
+
+    if (derivedMode && derivedSentences.length > 0) {
+      setTtsSentences((prev) => (prev.length > 0 ? prev : derivedSentences));
+      setTtsScriptPreparedMode((prev) => prev || derivedMode);
+    }
   }, []);
+
+  // Debounced auto-save for Custom Script so typed edits persist across browser/PC restarts
+  useEffect(() => {
+    if (!project) return;
+    if (customScript === lastSavedCustomScriptRef.current) return;
+    const timer = setTimeout(async () => {
+      try {
+        await updateProject(project.id, { custom_script: customScript });
+        lastSavedCustomScriptRef.current = customScript;
+      } catch {}
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [project, customScript]);
 
   const loadProject = useCallback(async () => {
     if (!projectId) return;
@@ -248,6 +320,7 @@ export default function StudioProjectPage() {
     listFonts().then(setFontsList).catch(() => {});
     listTtsVoices().then(setTtsVoices).catch(() => {});
     listVideoTiers().then(setVideoTiers).catch(() => {});
+    getComfyuiStatus().then(setComfyStatus).catch(() => {});
   }, [loadProject]);
 
   // Real-time WebSocket updates for this project
@@ -266,6 +339,34 @@ export default function StudioProjectPage() {
           });
         }
         if (msg.job?.project_id === projectId || msg.project?.id === projectId) {
+          if (msg.event === "job_completed" && msg.job?.job_type === "FETCH_AFFILIATE_LINK_AND_GALLERY") {
+            setBusyAction((prev) => (prev === "fetch_dual_links" ? null : prev));
+            const gotShopee = msg.project?.affiliate_link_shopee || msg.product?.affiliate_link_shopee;
+            const gotFb = msg.project?.affiliate_link_fb || msg.product?.affiliate_link_fb;
+            if (gotShopee || gotFb) {
+              setToast("ดึงลิงก์ Affiliate ขั้นกว่า (Shopee + FB) เรียบร้อยแล้ว");
+            } else {
+              const dbg = msg.offer_debug || msg.job?.result?.offer_debug;
+              const extVer = dbg?.extension_version;
+              const stepLog = Array.isArray(dbg?.step_log) ? dbg.step_log.join(" -> ") : "";
+              const btns = Array.isArray(dbg?.visible_buttons)
+                ? dbg.visible_buttons
+                    .filter((b: string) => b.startsWith("BUTTON:") || b.startsWith("SPAN:"))
+                    .slice(0, 10)
+                    .join(", ") || dbg.visible_buttons.slice(-8).join(", ")
+                : "";
+              setErrorMsg(
+                !extVer
+                  ? "Chrome Extension ยังเป็นเวอร์ชันเก่า (ไม่ส่งข้อมูลขั้นกว่ากลับมา) — กรุณาไปที่ chrome://extensions/ แล้วกดปุ่ม Reload (↻) ที่ Extension แล้วลองดึงใหม่อีกครั้ง"
+                  : `ไม่สามารถสร้างลิงก์ขั้นกว่า Shopee/FB บนหน้า Shopee Offer ได้อัตโนมัติ (Step: ${stepLog || "-"} | Buttons: ${btns || "ไม่พบปุ่ม"})`
+              );
+            }
+          } else if (msg.event === "job_failed" && msg.job?.job_type === "FETCH_AFFILIATE_LINK_AND_GALLERY") {
+            setBusyAction((prev) => (prev === "fetch_dual_links" ? null : prev));
+            setErrorMsg(msg.job?.error_message || "ดึงลิงก์ Affiliate ไม่สำเร็จ");
+          } else if (msg.event === "job_captcha" && msg.job?.job_type === "FETCH_AFFILIATE_LINK_AND_GALLERY") {
+            setBusyAction((prev) => (prev === "fetch_dual_links" ? null : prev));
+          }
           loadProject();
         }
       } catch {}
@@ -278,21 +379,26 @@ export default function StudioProjectPage() {
 
   const sortedAssets: ProductAsset[] = useMemo(() => {
     if (!project) return [];
-    const list =
-      project.assets.length > 0 ? project.assets : project.product?.assets || [];
-    return [...list]
-      .filter((a) => a.source_type !== "generated_keyframe")
-      .sort((a, b) => {
-        if (a.is_hero !== b.is_hero) return a.is_hero ? -1 : 1;
-        if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
-        return (b.clarity_score ?? 0) - (a.clarity_score ?? 0);
-      });
+    const byId = new Map<number, ProductAsset>();
+    for (const a of [...(project.assets || []), ...(project.product?.assets || [])]) {
+      if (["gallery", "upload", "search"].includes(a.source_type) && !byId.has(a.id)) {
+        byId.set(a.id, a);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => {
+      if (a.is_hero !== b.is_hero) return a.is_hero ? -1 : 1;
+      if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+      return (b.clarity_score ?? 0) - (a.clarity_score ?? 0);
+    });
   }, [project]);
 
   async function saveSettingsQuiet(): Promise<void> {
     if (!project) return;
     await updateProject(project.id, {
       affiliate_link: affiliateLink,
+      affiliate_link_shopee: affiliateLinkShopee,
+      affiliate_link_fb: affiliateLinkFb,
+      affiliate_sub_id_1: affiliateSubId1,
       audio_mode: audioMode,
       visual_preset: visualPreset,
       custom_script: customScript,
@@ -308,6 +414,9 @@ export default function StudioProjectPage() {
     try {
       const updated = await updateProject(project.id, {
         affiliate_link: affiliateLink,
+        affiliate_link_shopee: affiliateLinkShopee,
+        affiliate_link_fb: affiliateLinkFb,
+        affiliate_sub_id_1: affiliateSubId1,
         audio_mode: audioMode,
         visual_preset: visualPreset,
         custom_script: customScript,
@@ -320,6 +429,30 @@ export default function StudioProjectPage() {
       setErrorMsg(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleFetchDualLinks() {
+    if (!project) return;
+    setBusyAction("fetch_dual_links");
+    setErrorMsg(null);
+    try {
+      const cleanSub1 = affiliateSubId1.replace(/[^a-zA-Z0-9]/g, "").slice(0, 40);
+      const res = await fetchProjectAffiliateLinks(project.id, {
+        sub_id_1: cleanSub1 || undefined,
+      });
+      if (res.sub_id_1) setAffiliateSubId1(res.sub_id_1);
+      if (!res.extension_connected) {
+        setBusyAction(null);
+        setToast("ส่งคำสั่งเข้าคิวแล้ว (กรุณาเชื่อมต่อ Chrome Extension เพื่อดึงลิงก์อัตโนมัติ)");
+      } else {
+        setToast(
+          `กำลังเปิดหน้า Shopee Offer เพื่อสร้างลิงก์ขั้นกว่า Shopee + FB (Sub_id 1: ${res.sub_id_1 || "Auto"})...`
+        );
+      }
+    } catch (err) {
+      setBusyAction(null);
+      setErrorMsg(err instanceof Error ? err.message : "ไม่สามารถสั่งดึงลิงก์ขั้นกว่าได้");
     }
   }
 
@@ -411,6 +544,39 @@ export default function StudioProjectPage() {
         setQuotaModal({ open: true, detail: err.message });
       } else {
         setErrorMsg(err instanceof Error ? err.message : "Director Engine ล้มเหลว");
+      }
+    } finally {
+      setBusyAction(null);
+      setProgressStep(null);
+    }
+  }
+
+  async function handleDraftCustomScript() {
+    if (!project) {
+      setErrorMsg("ยังไม่พบข้อมูลโปรเจกต์ กรุณารีเฟรชหน้าเว็บ");
+      return;
+    }
+    setBusyAction("draft_custom_script");
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    try {
+      setProgressStep("ขั้นตอน 1/2: กำลังบันทึกการตั้งค่า...");
+      await saveSettingsQuiet();
+      setProgressStep("ขั้นตอน 2/2: กำลังให้ Gemini เขียนบทพากย์ภาษาไทยให้...");
+      const updated = await draftCustomScript(project.id, {
+        style: draftScriptStyle,
+        length_hint: draftScriptLength,
+        notes: draftScriptNotes.trim() || undefined,
+      });
+      syncStateFromProject(updated);
+      setToast("Gemini เขียนบทพากย์ลงช่อง Custom Script ให้แล้ว — แก้ไขคำเพิ่มเติมแล้วกด 'สร้าง Prompt และแตกฉากจากบทนี้' ได้เลย");
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        setPendingRetry("director");
+        setQuotaModal({ open: true, detail: err.message });
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "ให้ Gemini เขียนบทไม่สำเร็จ");
       }
     } finally {
       setBusyAction(null);
@@ -536,12 +702,17 @@ export default function StudioProjectPage() {
     setErrorMsg(null);
     setToast(null);
     const tierObj = videoTiers.find((t) => t.id === selectedVideoTier);
+    const isLocalComfy = selectedVideoTier.startsWith("comfyui_");
     try {
       await saveSettingsQuiet();
       setProgressStep(
-        `กำลังเจนคลิปวิดีโอ AI (${tierObj?.label || selectedVideoTier}) สำหรับแผน ${
-          activeBoardTab === "3shot" ? "3-Shot" : "Multi-Shot"
-        } (อาจใช้เวลา 30–120 วินาที/ช็อต)...`
+        isLocalComfy
+          ? `กำลังเปิด Pinokio ComfyUI (ถ้ายังไม่เปิด) และรัน Workflow Wan 2.1 I2V สำหรับ ${
+              activeBoardTab === "3shot" ? "3-Shot" : "Multi-Shot"
+            } (อาจใช้เวลา 1–3 นาที/ช็อต บนการ์ดจอเครื่อง)...`
+          : `กำลังเจนคลิปวิดีโอ AI (${tierObj?.label || selectedVideoTier}) สำหรับแผน ${
+              activeBoardTab === "3shot" ? "3-Shot" : "Multi-Shot"
+            } (อาจใช้เวลา 30–120 วินาที/ช็อต)...`
       );
       const updated = await generateShotVideos(project.id, {
         shot_mode: activeBoardTab,
@@ -550,6 +721,9 @@ export default function StudioProjectPage() {
       });
       syncStateFromProject(updated);
       setVideoBust(Date.now());
+      if (isLocalComfy) {
+        getComfyuiStatus().then(setComfyStatus).catch(() => {});
+      }
       setToast("เจนคลิปภาพเคลื่อนไหว AI และบันทึกเข้าแต่ละ Shot เรียบร้อยแล้ว!");
     } catch (err) {
       if (err instanceof QuotaError) {
@@ -572,12 +746,15 @@ export default function StudioProjectPage() {
     setErrorMsg(null);
     setToast(null);
     const tierObj = videoTiers.find((t) => t.id === selectedVideoTier);
+    const isLocalComfy = selectedVideoTier.startsWith("comfyui_");
     try {
       await saveSettingsQuiet();
       setProgressStep(
-        `กำลังเจนคลิปวิดีโอ AI สำหรับ ${activeBoardTab} Shot ${shotNumber} (${
-          tierObj?.label || selectedVideoTier
-        })...`
+        isLocalComfy
+          ? `กำลังเปิด Pinokio ComfyUI และรัน Wan 2.1 I2V สำหรับ ${activeBoardTab} Shot ${shotNumber}...`
+          : `กำลังเจนคลิปวิดีโอ AI สำหรับ ${activeBoardTab} Shot ${shotNumber} (${
+              tierObj?.label || selectedVideoTier
+            })...`
       );
       const updated = await generateSingleShotVideo(project.id, activeBoardTab, shotNumber, {
         budget_tier: selectedVideoTier,
@@ -585,6 +762,9 @@ export default function StudioProjectPage() {
       syncStateFromProject(updated);
       setShotPreviewMode((prev) => ({ ...prev, [key]: "video" }));
       setVideoBust(Date.now());
+      if (isLocalComfy) {
+        getComfyuiStatus().then(setComfyStatus).catch(() => {});
+      }
       setToast(`เจนคลิป AI สำหรับ ${activeBoardTab} Shot ${shotNumber} สำเร็จ!`);
     } catch (err) {
       if (err instanceof QuotaError) {
@@ -913,12 +1093,13 @@ export default function StudioProjectPage() {
   }
 
   async function handleUploadImage(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file || !project) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0 || !project) return;
+    setErrorMsg(null);
     setBusyAction("upload");
     try {
-      await uploadReferenceAsset(project.id, file);
-      setToast("อัปโหลดภาพอ้างอิงเพิ่มเรียบร้อยแล้ว");
+      await uploadReferenceAssetsBatch(project.id, files);
+      setToast(`อัปโหลดภาพอ้างอิงเพิ่ม ${files.length} รูปเรียบร้อยแล้ว`);
       await loadProject();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "อัปโหลดไม่สำเร็จ");
@@ -1280,38 +1461,147 @@ export default function StudioProjectPage() {
           <div className="space-y-6 lg:col-span-2">
             {/* Affiliate Link & Product Summary */}
             <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-sm font-bold text-white">
                   <Link2 className="h-4 w-4 text-orange-400" />
-                  ข้อมูลสินค้าและลิงก์ Affiliate
+                  ข้อมูลสินค้าและลิงก์ Affiliate (ขั้นกว่า Sub_id)
                 </h2>
-                {product?.product_url && (
-                  <a
-                    href={product.product_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-sky-400 hover:underline"
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleFetchDualLinks}
+                    disabled={busyAction === "fetch_dual_links"}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-orange-500/40 bg-orange-500/15 px-3 py-1.5 text-[11px] font-semibold text-orange-300 transition hover:bg-orange-500/25 disabled:opacity-50"
                   >
-                    เปิดหน้าสินค้าจริง <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
+                    {busyAction === "fetch_dual_links" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    {busyAction === "fetch_dual_links"
+                      ? "กำลังดึงลิงก์ Shopee + FB..."
+                      : "ดึงลิงก์ขั้นกว่า (Shopee + FB)"}
+                  </button>
+                  {product?.product_url && (
+                    <a
+                      href={product.product_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-sky-400 hover:underline"
+                    >
+                      เปิดหน้าสินค้าจริง <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
               </div>
 
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={affiliateLink}
-                  onChange={(e) => setAffiliateLink(e.target.value)}
-                  placeholder="https://s.shopee.co.th/..."
-                  className="flex-1 rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-emerald-300"
-                />
-                <button
-                  type="button"
-                  onClick={() => copyText(affiliateLink, "Affiliate Link")}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:bg-slate-700"
-                >
-                  <Copy className="h-3.5 w-3.5" /> คัดลอก
-                </button>
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-32 shrink-0 text-[11px] font-medium text-slate-400">
+                    Sub_id 1 (EN ชื่อสินค้า)
+                  </span>
+                  <input
+                    type="text"
+                    value={affiliateSubId1}
+                    onChange={(e) =>
+                      setAffiliateSubId1(e.target.value.replace(/[^a-zA-Z0-9]/g, ""))
+                    }
+                    placeholder="เช่น SportShoes หรือปล่อยว่างให้ AI สร้างอัตโนมัติ (a-z, A-Z, 0-9)"
+                    className="flex-1 rounded-xl border border-slate-700 bg-[#070b14] px-3 py-1.5 font-mono text-xs text-amber-300"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex w-32 shrink-0 items-center gap-1.5 text-[11px] font-semibold text-orange-300">
+                    <span className="rounded bg-orange-500/20 px-1.5 py-0.5 text-[10px]">
+                      Shopee
+                    </span>
+                    Sub_id 2 = Shopee
+                  </span>
+                  <input
+                    type="text"
+                    value={affiliateLinkShopee}
+                    onChange={(e) => setAffiliateLinkShopee(e.target.value)}
+                    placeholder="https://s.shopee.co.th/... (สำหรับลง Shopee)"
+                    className="flex-1 rounded-xl border border-orange-500/30 bg-[#070b14] px-3 py-2 font-mono text-xs text-orange-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => copyText(affiliateLinkShopee, "ลิงก์ Shopee")}
+                    disabled={!affiliateLinkShopee}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> คัดลอก
+                  </button>
+                  {affiliateLinkShopee && (
+                    <a
+                      href={affiliateLinkShopee}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="เปิดลิงก์ Shopee"
+                      className="inline-flex items-center rounded-xl border border-slate-700 bg-slate-800 p-2 text-slate-300 hover:text-white"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex w-32 shrink-0 items-center gap-1.5 text-[11px] font-semibold text-sky-300">
+                    <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px]">
+                      FB
+                    </span>
+                    Sub_id 2 = FB
+                  </span>
+                  <input
+                    type="text"
+                    value={affiliateLinkFb}
+                    onChange={(e) => setAffiliateLinkFb(e.target.value)}
+                    placeholder="https://s.shopee.co.th/... (สำหรับลง Facebook)"
+                    className="flex-1 rounded-xl border border-sky-500/30 bg-[#070b14] px-3 py-2 font-mono text-xs text-sky-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => copyText(affiliateLinkFb, "ลิงก์ FB")}
+                    disabled={!affiliateLinkFb}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> คัดลอก
+                  </button>
+                  {affiliateLinkFb && (
+                    <a
+                      href={affiliateLinkFb}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="เปิดลิงก์ FB"
+                      className="inline-flex items-center rounded-xl border border-slate-700 bg-slate-800 p-2 text-slate-300 hover:text-white"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+
+                {(!affiliateLinkShopee && !affiliateLinkFb || (affiliateLink && affiliateLink !== affiliateLinkShopee && affiliateLink !== affiliateLinkFb)) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="w-32 shrink-0 text-[11px] text-slate-400">
+                      ลิงก์หลัก / Manual
+                    </span>
+                    <input
+                      type="text"
+                      value={affiliateLink}
+                      onChange={(e) => setAffiliateLink(e.target.value)}
+                      placeholder="https://s.shopee.co.th/..."
+                      className="flex-1 rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 font-mono text-xs text-emerald-300"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => copyText(affiliateLink, "Affiliate Link")}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:bg-slate-700"
+                    >
+                      <Copy className="h-3.5 w-3.5" /> คัดลอก
+                    </button>
+                  </div>
+                )}
               </div>
 
               {product && (
@@ -1358,6 +1648,7 @@ export default function StudioProjectPage() {
                     ref={fileInputRef}
                     type="file"
                     accept="image/*"
+                    multiple
                     onChange={handleUploadImage}
                     className="hidden"
                   />
@@ -1365,10 +1656,10 @@ export default function StudioProjectPage() {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={busyAction === "upload"}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/50 disabled:opacity-50"
                   >
-                    <Upload className="h-3.5 w-3.5" />
-                    อัปโหลดภาพคลีนเพิ่ม
+                    <Upload className={`h-3.5 w-3.5 ${busyAction === "upload" ? "animate-pulse" : ""}`} />
+                    {busyAction === "upload" ? "กำลังอัปโหลด..." : "อัปโหลดภาพคลีนเพิ่ม (เลือกได้หลายรูป)"}
                   </button>
                 </div>
               </div>
@@ -1659,7 +1950,7 @@ export default function StudioProjectPage() {
               </div>
             </div>
 
-            {/* Custom Script Mode (BYO Script) */}
+            {/* Custom Script Mode (BYO Script + Gemini AI Draft) */}
             <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-bold text-white">
@@ -1667,12 +1958,81 @@ export default function StudioProjectPage() {
                   Custom Script Mode (พิมพ์บทเอง)
                 </h2>
                 <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-300">
-                  BYO Script
+                  BYO Script + Gemini Draft
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                พิมพ์หรือวางบทพูดภาษาไทยของคุณเอง ระบบจะแตกเป็นฉาก 3-Shot และ Multi-Shot พร้อม Prompt เจนภาพ &amp; วิดีโอให้ทันที
+                พิมพ์บทเอง หรือกดให้ Gemini ช่วยร่างบทภาษาไทยให้ก่อน แล้วแก้คำตามใจชอบก่อนแตกฉาก 3-Shot / Multi-Shot
               </p>
+
+              {/* Gemini AI Draft Controls */}
+              <div className="rounded-xl border border-sky-500/30 bg-[#0b1120] p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-300">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  ให้ Gemini ช่วยร่างบทภาษาไทยลงช่องด้านล่าง
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <select
+                    value={draftScriptStyle}
+                    onChange={(e) => setDraftScriptStyle(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-2.5 py-1.5 text-[11px] text-white focus:border-sky-500 focus:outline-none"
+                  >
+                    <option value="รีวิวป้ายยาแบบเพื่อนเล่า (เป็นกันเอง)">
+                      สไตล์: เพื่อนเล่าป้ายยา (เป็นกันเอง)
+                    </option>
+                    <option value="เปิดปัญหา -> แก้ปัญหาชัดเจน">
+                      สไตล์: เปิดปัญหา → แก้ปัญหา
+                    </option>
+                    <option value="กระชับไว Hook แรง 15 วินาที">
+                      สไตล์: กระชับไว Hook แรง
+                    </option>
+                    <option value="เน้นสเปกและจุดขายคุ้มค่า">
+                      สไตล์: เน้นสเปก/ความคุ้มค่า
+                    </option>
+                    <option value="สุภาพ น่าเชื่อถือ">
+                      สไตล์: สุภาพ น่าเชื่อถือ
+                    </option>
+                  </select>
+
+                  <select
+                    value={draftScriptLength}
+                    onChange={(e) =>
+                      setDraftScriptLength(
+                        e.target.value as "short_15s" | "medium_25s" | "detailed_40s"
+                      )
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-2.5 py-1.5 text-[11px] text-white focus:border-sky-500 focus:outline-none"
+                  >
+                    <option value="short_15s">ยาว: สั้น ~15 วิ (3–5 ประโยค)</option>
+                    <option value="medium_25s">ยาว: กลาง ~25 วิ (5–7 ประโยค)</option>
+                    <option value="detailed_40s">ยาว: ละเอียด ~40 วิ (7–10 ประโยค)</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={draftScriptNotes}
+                    onChange={(e) => setDraftScriptNotes(e.target.value)}
+                    placeholder="จุดเน้นเพิ่มเติม (ไม่บังคับ) เช่น เน้นลดราคา ส่งไว..."
+                    className="flex-1 rounded-lg border border-slate-700 bg-[#070b14] px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleDraftCustomScript}
+                    disabled={isPipelineBusy}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
+                  >
+                    {busyAction === "draft_custom_script" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    ให้ Gemini เขียนบทให้
+                  </button>
+                </div>
+              </div>
+
               <textarea
                 rows={7}
                 value={customScript}
@@ -1814,9 +2174,14 @@ export default function StudioProjectPage() {
                 )
               : 0;
             const missingRequiredKey =
-              activeTier?.requires_key_type === "fal_api_key"
+              activeTier?.requires_key_type === "none"
+                ? false
+                : activeTier?.requires_key_type === "fal_api_key"
                 ? !appSettings?.has_fal_key
                 : !appSettings?.has_api_key;
+            const isLocalComfyTier = activeTier?.provider === "comfyui_local";
+            const canRunSelectedVideoTier =
+              isLocalComfyTier || appSettings?.execution_mode !== "prompt_only";
 
             return (
               <div className="rounded-xl border border-amber-500/30 bg-[#0b1120] p-4 space-y-3">
@@ -1824,14 +2189,22 @@ export default function StudioProjectPage() {
                   <div>
                     <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
                       <Film className="h-4 w-4" />
-                      เจนคลิปภาพเคลื่อนไหว AI อัตโนมัติ (เลือกตามงบประมาณ • หรือก๊อป Prompt ไปเจนเองฟรีด้านล่าง)
+                      เจนคลิปภาพเคลื่อนไหว AI อัตโนมัติ (เลือกตามงบประมาณ / Pinokio ComfyUI ฟรี • หรือก๊อป Prompt ไปเจนเองด้านล่าง)
                     </div>
                     <p className="text-[11px] text-slate-400">
                       นำภาพ Keyframe 9:16 + video_motion_prompt_en ไปสร้างเป็นคลิปขยับจริง และยังอัปโหลดคลิปที่ทำเองมาใส่ทับทีละช็อตได้ตลอด
                     </p>
                   </div>
-                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-200">
-                    ประมาณการงบ: ~{estThb} บาท ({targetShots.length} ช็อต)
+                  <div
+                    className={`rounded-lg border px-3 py-1 text-xs font-semibold ${
+                      isLocalComfyTier
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                        : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                    }`}
+                  >
+                    {isLocalComfyTier
+                      ? `ฟรี 0 บาท • Pinokio ComfyUI (${targetShots.length} ช็อต)`
+                      : `ประมาณการงบ: ~${estThb} บาท (${targetShots.length} ช็อต)`}
                   </div>
                 </div>
 
@@ -1842,12 +2215,20 @@ export default function StudioProjectPage() {
                     </label>
                     <select
                       value={selectedVideoTier}
-                      onChange={(e) => setSelectedVideoTier(e.target.value)}
+                      onChange={(e) => {
+                        const nextTier = e.target.value;
+                        setSelectedVideoTier(nextTier);
+                        if (nextTier.startsWith("comfyui_") && videoGenScope === "hybrid_hook_demo") {
+                          setVideoGenScope("all_missing");
+                        }
+                      }}
                       className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                     >
                       {videoTiers.map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.label} (~{t.est_thb_per_5s}฿/5วิ)
+                          {t.provider === "comfyui_local"
+                            ? t.label
+                            : `${t.label} (~${t.est_thb_per_5s}฿/5วิ)`}
                         </option>
                       ))}
                     </select>
@@ -1879,7 +2260,7 @@ export default function StudioProjectPage() {
                   </div>
 
                   <div className="flex items-end md:col-span-3">
-                    {appSettings?.execution_mode === "prompt_only" ? (
+                    {!canRunSelectedVideoTier ? (
                       <button
                         type="button"
                         onClick={() => setSettingsOpen(true)}
@@ -1893,14 +2274,20 @@ export default function StudioProjectPage() {
                         type="button"
                         onClick={handleGenerateShotVideos}
                         disabled={isPipelineBusy || targetShots.length === 0}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-2 text-xs font-bold text-slate-950 hover:brightness-110 disabled:opacity-50"
+                        className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold hover:brightness-110 disabled:opacity-50 ${
+                          isLocalComfyTier
+                            ? "bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950"
+                            : "bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950"
+                        }`}
                       >
                         {busyAction === "generate_videos" ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
                         ) : (
                           <Video className="h-4 w-4" />
                         )}
-                        เจนคลิป AI ({targetShots.length} ช็อต)
+                        {isLocalComfyTier
+                          ? `เจน ComfyUI อัตโนมัติ (${targetShots.length} ช็อต)`
+                          : `เจนคลิป AI (${targetShots.length} ช็อต)`}
                       </button>
                     )}
                   </div>
@@ -1908,6 +2295,17 @@ export default function StudioProjectPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                   <span>{activeTier?.description}</span>
+                  {isLocalComfyTier && comfyStatus && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                        comfyStatus.model_ready || comfyStatus.running
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-amber-500/15 text-amber-300"
+                      }`}
+                    >
+                      {comfyStatus.note} (Workflow: {comfyStatus.workflow_file})
+                    </span>
+                  )}
                   {missingRequiredKey && (
                     <button
                       type="button"
@@ -2062,35 +2460,42 @@ export default function StudioProjectPage() {
                     </label>
 
                     {appSettings?.execution_mode !== "prompt_only" && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleRegenerateShot(shot.shot_number, shotAsset?.qa_notes)}
-                          disabled={isPipelineBusy || isRegening}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
-                        >
-                          {isRegening ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <RefreshCw className="h-3.5 w-3.5" />
-                          )}
-                          Regenerate Shot
-                        </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRegenerateShot(shot.shot_number, shotAsset?.qa_notes)}
+                        disabled={isPipelineBusy || isRegening}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+                      >
+                        {isRegening ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        Regenerate Shot
+                      </button>
+                    )}
 
-                        <button
-                          type="button"
-                          onClick={() => handleGenerateSingleShotVideo(shot.shot_number)}
-                          disabled={isPipelineBusy || generatingVideoShotKey === uploadKey}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-orange-500/50 bg-orange-500/15 px-3 py-1.5 text-[11px] font-semibold text-orange-200 hover:bg-orange-500/25 disabled:opacity-50"
-                        >
-                          {generatingVideoShotKey === uploadKey ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Film className="h-3.5 w-3.5" />
-                          )}
-                          เจนคลิป AI ช็อตนี้
-                        </button>
-                      </>
+                    {(appSettings?.execution_mode !== "prompt_only" ||
+                      selectedVideoTier.startsWith("comfyui_")) && (
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateSingleShotVideo(shot.shot_number)}
+                        disabled={isPipelineBusy || generatingVideoShotKey === uploadKey}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50 ${
+                          selectedVideoTier.startsWith("comfyui_")
+                            ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                            : "border-orange-500/50 bg-orange-500/15 text-orange-200 hover:bg-orange-500/25"
+                        }`}
+                      >
+                        {generatingVideoShotKey === uploadKey ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Film className="h-3.5 w-3.5" />
+                        )}
+                        {selectedVideoTier.startsWith("comfyui_")
+                          ? "เจนคลิป ComfyUI ช็อตนี้"
+                          : "เจนคลิป AI ช็อตนี้"}
+                      </button>
                     )}
                   </div>
 
