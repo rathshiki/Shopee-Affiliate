@@ -332,6 +332,8 @@ class TextStyleConfig(BaseModel):
     shadow_depth: float = 3.0
     alignment: int = 8  # 8=top-center, 2=bottom-center, 5=middle-center
     margin_v: int = 310
+    margin_l: Optional[int] = None
+    margin_r: Optional[int] = None
 
 
 class RenderVideoRequest(BaseModel):

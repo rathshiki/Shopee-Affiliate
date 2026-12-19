@@ -168,15 +168,17 @@ export default function TypographyStyler({
   const subtitleText =
     (sampleSubtitle || "").trim() || "สวัสดีครับ ตัวนี้บอกเลยว่าคุ้มมาก กดตะกร้าซ้ายล่างได้เลย";
 
-  function renderTextOverlayStyle(cfg: TextStyleConfig, marginR: number): React.CSSProperties {
+  function renderTextOverlayStyle(cfg: TextStyleConfig, defaultMarginR: number): React.CSSProperties {
     const posStyle: React.CSSProperties =
       cfg.alignment === 8
         ? { top: `${cfg.margin_v * scale}px` }
         : { bottom: `${cfg.margin_v * scale}px` };
+    const marginL = cfg.margin_l ?? 70;
+    const marginR = cfg.margin_r ?? defaultMarginR;
 
     return {
       position: "absolute",
-      left: `${70 * scale}px`,
+      left: `${marginL * scale}px`,
       right: `${marginR * scale}px`,
       display: "flex",
       justifyContent: "center",
@@ -495,6 +497,49 @@ export default function TypographyStyler({
               </div>
             </div>
 
+            {/* Horizontal Alignment: Center (FB/IG/TikTok) vs Shopee Right Safe */}
+            <div className="space-y-1.5 sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-slate-300">
+                  ตำแหน่งแนวนอน ({activeTab === "headline" ? "พาดหัว" : "ซับไตเติ้ล"})
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  ขอบซ้าย {activeStyle.margin_l ?? 70}px / ขวา{" "}
+                  {activeStyle.margin_r ?? (activeTab === "headline" ? 70 : 200)}px
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateActive({ ...activeStyle, margin_l: 70, margin_r: 70 })
+                  }
+                  className={`rounded-xl border px-3 py-2 text-left text-[11px] transition ${
+                    (activeStyle.margin_r ?? (activeTab === "headline" ? 70 : 200)) <= 100
+                      ? "border-emerald-500/70 bg-emerald-500/15 font-semibold text-emerald-200"
+                      : "border-slate-700 bg-[#0b1120] text-slate-300 hover:border-slate-600"
+                  }`}
+                >
+                  <div>กลางจอ (FB / IG / TikTok)</div>
+                  <div className="text-[10px] opacity-80">สมมาตร ซ้าย-ขวา 70px</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateActive({ ...activeStyle, margin_l: 70, margin_r: 210 })
+                  }
+                  className={`rounded-xl border px-3 py-2 text-left text-[11px] transition ${
+                    (activeStyle.margin_r ?? (activeTab === "headline" ? 70 : 200)) > 100
+                      ? "border-orange-500/70 bg-orange-500/15 font-semibold text-orange-200"
+                      : "border-slate-700 bg-[#0b1120] text-slate-300 hover:border-slate-600"
+                  }`}
+                >
+                  <div>หลบ UI ขวา (Shopee / ปุ่มขวา)</div>
+                  <div className="text-[10px] opacity-80">เว้นขวา 210px กันโค้ดส่วนลดบัง</div>
+                </button>
+              </div>
+            </div>
+
             {/* Alignment + MarginV Slider */}
             <div className="space-y-1.5 sm:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -574,13 +619,18 @@ export default function TypographyStyler({
               </div>
             )}
 
-            {/* Safe Zone Overlay (Top 15%, Right 18%, Bottom 25%) */}
+            {/* Safe Zone Overlay (Top 15%, Right Icons 18%, Shopee Upper-Right Coupon, Bottom 25%) */}
             {showSafeZone && (
               <div className="pointer-events-none absolute inset-0 z-10">
                 <div className="absolute inset-x-0 top-0 flex h-[15%] items-center justify-center border-b border-dashed border-amber-400/70 bg-amber-500/15 text-[10px] font-semibold text-amber-200">
                   Top UI 15% (288px)
                 </div>
-                <div className="absolute bottom-[25%] right-0 top-[15%] flex w-[18%] items-center justify-center border-l border-dashed border-rose-400/70 bg-rose-500/15 text-[9px] font-semibold text-rose-200 [writing-mode:vertical-rl]">
+                {(headlineStyle.margin_r ?? 70) > 100 && (
+                  <div className="absolute top-[15%] right-0 flex h-[27%] w-[18%] items-center justify-center border-b border-l border-dashed border-orange-400/70 bg-orange-500/15 px-1 text-center text-[9px] font-semibold text-orange-200">
+                    Shopee โค้ด
+                  </div>
+                )}
+                <div className="absolute bottom-[25%] right-0 top-[42%] flex w-[18%] items-center justify-center border-l border-dashed border-rose-400/70 bg-rose-500/15 text-[9px] font-semibold text-rose-200 [writing-mode:vertical-rl]">
                   Icons 18%
                 </div>
                 <div className="absolute inset-x-0 bottom-0 flex h-[25%] items-center justify-center border-t border-dashed border-rose-400/80 bg-rose-500/25 text-[10px] font-semibold text-rose-100">
@@ -591,7 +641,7 @@ export default function TypographyStyler({
 
             {/* Live Headline Overlay */}
             {includeHeadline && (
-              <div style={{ ...renderTextOverlayStyle(headlineStyle, 210), zIndex: 20 }}>
+              <div style={{ ...renderTextOverlayStyle(headlineStyle, 70), zIndex: 20 }}>
                 <span style={renderSpanStyle(headlineStyle)}>{headlineText}</span>
               </div>
             )}

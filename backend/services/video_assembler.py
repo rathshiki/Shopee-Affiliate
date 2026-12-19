@@ -175,6 +175,8 @@ def _build_ass_style_line(
     shadow_depth = max(0.0, float(cfg.get("shadow_depth", 2.0)))
     alignment = int(cfg.get("alignment") or 2)
     margin_v = max(0, int(cfg.get("margin_v") or 300))
+    eff_margin_l = max(0, int(cfg["margin_l"] if cfg.get("margin_l") is not None else margin_l))
+    eff_margin_r = max(0, int(cfg["margin_r"] if cfg.get("margin_r") is not None else margin_r))
 
     if use_box:
         border_style = 3
@@ -193,7 +195,7 @@ def _build_ass_style_line(
     return (
         f"Style: {name},{font_family},{font_size},{primary},&H000000FF,{outline_col},{back_col},"
         f"-1,0,0,0,100,100,0,0,{border_style},{ass_outline:.1f},{ass_shadow:.1f},"
-        f"{alignment},{margin_l},{margin_r},{margin_v},1"
+        f"{alignment},{eff_margin_l},{eff_margin_r},{margin_v},1"
     )
 
 
@@ -265,7 +267,7 @@ def build_ass_subtitle_file(
     if not dialogues:
         return False
 
-    hl_style_line = _build_ass_style_line("Headline", headline_style, fallback_font, margin_l=70, margin_r=210)
+    hl_style_line = _build_ass_style_line("Headline", headline_style, fallback_font, margin_l=70, margin_r=70)
     sub_style_line = _build_ass_style_line("Subtitle", subtitle_style, fallback_font, margin_l=70, margin_r=200)
 
     ass_content = (

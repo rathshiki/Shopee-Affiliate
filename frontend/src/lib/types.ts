@@ -219,6 +219,8 @@ export interface TextStyleConfig {
   shadow_depth: number;
   alignment: 8 | 2;
   margin_v: number;
+  margin_l?: number;
+  margin_r?: number;
 }
 
 export interface TTSSentenceItem {

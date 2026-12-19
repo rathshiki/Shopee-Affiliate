@@ -189,6 +189,8 @@ export default function StudioProjectPage() {
     shadow_depth: 3,
     alignment: 8,
     margin_v: 310,
+    margin_l: 70,
+    margin_r: 70,
   });
   const [subtitleStyle, setSubtitleStyle] = useState<TextStyleConfig>({
     font_family: "Kanit",
@@ -201,6 +203,8 @@ export default function StudioProjectPage() {
     shadow_depth: 2,
     alignment: 2,
     margin_v: 510,
+    margin_l: 70,
+    margin_r: 200,
   });
 
   // Settings & Quota Modal state
