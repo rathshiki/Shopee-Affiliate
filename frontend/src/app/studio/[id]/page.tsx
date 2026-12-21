@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Clapperboard,
   Copy,
@@ -41,6 +42,10 @@ import {
 
 import QuotaModal from "@/components/QuotaModal";
 import SettingsModal from "@/components/SettingsModal";
+import StudioStepper, {
+  type StudioStepId,
+  type StudioStepMeta,
+} from "@/components/StudioStepper";
 import TypographyStyler from "@/components/TypographyStyler";
 import {
   API_BASE,
@@ -113,6 +118,9 @@ export default function StudioProjectPage() {
 
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activeStep, setActiveStep] = useState<StudioStepId>(1);
+  const [viewAllSteps, setViewAllSteps] = useState<boolean>(false);
+  const didAutoSelectStepRef = useRef<boolean>(false);
   const [saving, setSaving] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [progressStep, setProgressStep] = useState<string | null>(null);
@@ -280,6 +288,31 @@ export default function StudioProjectPage() {
     if (derivedMode && derivedSentences.length > 0) {
       setTtsSentences((prev) => (prev.length > 0 ? prev : derivedSentences));
       setTtsScriptPreparedMode((prev) => prev || derivedMode);
+    }
+
+    if (!didAutoSelectStepRef.current) {
+      didAutoSelectStepRef.current = true;
+      const assetsAll = [...(data.assets || []), ...(data.product?.assets || [])];
+      const hasFinal = assetsAll.some((a) => a.source_type === "final_video");
+      const hasAud = Boolean(data.audio_path);
+      const hasShotMed = assetsAll.some(
+        (a) => a.source_type === "shot_video" || a.source_type === "generated_keyframe"
+      );
+      const hasBoard = list3.length > 0 || listMulti.length > 0;
+      const hasRefs = assetsAll.some((a) =>
+        ["gallery", "upload", "search"].includes(a.source_type)
+      );
+      if (hasFinal || hasAud) {
+        setActiveStep(5);
+      } else if (hasShotMed) {
+        setActiveStep(4);
+      } else if (hasBoard) {
+        setActiveStep(3);
+      } else if (hasRefs) {
+        setActiveStep(2);
+      } else {
+        setActiveStep(1);
+      }
     }
   }, []);
 
@@ -1193,30 +1226,166 @@ export default function StudioProjectPage() {
     project.status === "researching" ||
     project.status === "scripting";
 
+  // 5-Step Guided Workflow status computation
+  const hasAffiliateLinks = Boolean(
+    affiliateLinkShopee.trim() || affiliateLinkFb.trim() || affiliateLink.trim()
+  );
+  const step1Done = sortedAssets.length > 0 || hasAffiliateLinks;
+  const hasStoryboard = shots3.length > 0 || shotsMulti.length > 0;
+  const step2Done = hasStoryboard;
+  const activeShotMediaCount = activeShots.filter((shot) =>
+    project.assets.some(
+      (a) =>
+        (a.source_type === "shot_video" || a.source_type === "generated_keyframe") &&
+        a.shot_mode === activeBoardTab &&
+        a.shot_number === shot.shot_number
+    )
+  ).length;
+  const step3Done = activeShots.length > 0 && activeShotMediaCount >= activeShots.length;
+  const isNoVoiceoverMode =
+    audioMode === "no_voiceover" ||
+    (audioMode === "auto" && project.voiceover_recommendation === "no_voiceover");
+  const hasAudioFile = Boolean(project.audio_path);
+  const step4Done = hasAudioFile || isNoVoiceoverMode;
+  const hasFinalRenderedVideo = Boolean(
+    project.assets.some(
+      (a) => a.source_type === "final_video" && a.shot_mode === activeBoardTab
+    ) ||
+      (renderResult && renderResult.shot_mode === activeBoardTab)
+  );
+  const step5Done = hasFinalRenderedVideo;
+
+  const studioSteps: StudioStepMeta[] = [
+    {
+      id: 1,
+      shortTitle: "สินค้า & ลิงก์",
+      title: "ขั้นที่ 1: เตรียมข้อมูลสินค้า, ลิงก์ Affiliate & ภาพอ้างอิง",
+      subtitle: "ตรวจลิงก์ Shopee/FB และคัดปักหมุดภาพสินค้าที่คลีนที่สุด (ตั้ง Hero #1)",
+      done: step1Done,
+      badge:
+        sortedAssets.length > 0
+          ? `${sortedAssets.length} รูป${hasAffiliateLinks ? " • มีลิงก์" : ""}`
+          : hasAffiliateLinks
+          ? "มีลิงก์แล้ว • รอรูป"
+          : "รอดึงรูป / ลิงก์",
+    },
+    {
+      id: 2,
+      shortTitle: "วิจัย & เขียนบท",
+      title: "ขั้นที่ 2: วิจัยสินค้า, เลือกโหมดเสียง & เขียนบท",
+      subtitle: "เลือกโหมดเสียง/สไตล์ แล้วกดรันอัตโนมัติ 1 คลิก หรือพิมพ์บทเอง",
+      done: step2Done,
+      badge: hasStoryboard
+        ? `พร้อม ${shots3.length}+${shotsMulti.length} ช็อต`
+        : research
+        ? "วิจัยแล้ว • รอเขียนบท"
+        : "ยังไม่ได้เขียนบท",
+    },
+    {
+      id: 3,
+      shortTitle: "ภาพ & คลิปช็อต",
+      title: "ขั้นที่ 3: ทำภาพ Keyframe & คลิปวิดีโอแต่ละช็อต",
+      subtitle: "ก๊อป Prompt ไปเจนเอง, อัปโหลดภาพ/คลิป หรือสั่งเจนด้วย ComfyUI / AI Video",
+      done: step3Done,
+      badge:
+        activeShots.length > 0
+          ? `มีสื่อ ${activeShotMediaCount}/${activeShots.length} ช็อต`
+          : "รอสร้างบทก่อน",
+    },
+    {
+      id: 4,
+      shortTitle: "เสียงพากย์ & ซับ",
+      title: "ขั้นที่ 4: สร้างเสียงพากย์ไทย (.mp3) & ซับไตเติ้ล (.srt)",
+      subtitle: "ดึงบทมาตรวจเว้นวรรคทีละประโยค เลือกเสียงพากย์ แล้วกดสร้างไฟล์เสียง + ซับ",
+      done: step4Done,
+      badge: hasAudioFile
+        ? "มีเสียง + ซับแล้ว"
+        : isNoVoiceoverMode
+        ? "โหมดไม่ใช้พากย์"
+        : "ยังไม่มีเสียงพากย์",
+    },
+    {
+      id: 5,
+      shortTitle: "ตัดต่อ & โพสต์",
+      title: "ขั้นที่ 5: ตัดต่อรวมคลิป 9:16 & ดาวน์โหลดพร้อมโพสต์",
+      subtitle: "แต่งฟอนต์พาดหัว/ซับ เลือกเพลง BGM กด Render MP4 แล้วโหลดคลิป + ก๊อปลิงก์",
+      done: step5Done,
+      badge: hasFinalRenderedVideo ? "พร้อมดาวน์โหลด MP4" : "รอ Render คลิป",
+    },
+  ];
+
+  let recommendedStep: StudioStepId = 1;
+  let recommendedText = "ตรวจลิงก์ Affiliate และอัปโหลดหรือปักหมุดภาพสินค้าอ้างอิง";
+  if (!step1Done) {
+    recommendedStep = 1;
+    recommendedText = "ดึงลิงก์ Affiliate (Shopee + FB) และเตรียมภาพสินค้าอ้างอิงก่อน";
+  } else if (!step2Done) {
+    recommendedStep = 2;
+    recommendedText = "กดปุ่ม 'รันวิจัย + เขียนบท & แตกฉากอัตโนมัติ' (หรือพิมพ์บทเอง)";
+  } else if (!step3Done) {
+    recommendedStep = 3;
+    recommendedText = `ใส่ภาพ Keyframe หรือคลิปวิดีโอให้ครบแต่ละช็อต (ตอนนี้มี ${activeShotMediaCount}/${activeShots.length} ช็อต)`;
+  } else if (!step4Done) {
+    recommendedStep = 4;
+    recommendedText = "กดดึงบทพากย์มาตรวจเว้นวรรค แล้วกดสร้างเสียงพากย์ไทย + ซับ .srt";
+  } else if (!step5Done) {
+    recommendedStep = 5;
+    recommendedText = "ปรับฟอนต์พาดหัว/ซับ + เลือกเพลง BGM แล้วกด Render คลิป 9:16 MP4";
+  } else {
+    recommendedStep = 5;
+    recommendedText = "คลิปเสร็จพร้อมโพสต์แล้ว! ดาวน์โหลดไฟล์ MP4 และคัดลอกลิงก์ Shopee / FB ได้เลย";
+  }
+
+  function goToStep(step: StudioStepId) {
+    setActiveStep(step);
+    if (viewAllSteps) {
+      const el = document.getElementById(`studio-step-${step}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    } else {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
+
+  const showStep = (step: StudioStepId) => viewAllSteps || activeStep === step;
+
+  const statusThaiMap: Record<string, string> = {
+    draft: "ฉบับร่าง",
+    scraping: "กำลังดึงข้อมูลสินค้า...",
+    captcha_blocked: "ติด CAPTCHA",
+    ready_for_script: "พร้อมทำงาน",
+    researching: "กำลังวิจัยสินค้า...",
+    scripting: "กำลังเขียนบท...",
+    rendering: "กำลังตัดต่อวิดีโอ...",
+    completed: "เสร็จสมบูรณ์",
+    error: "มีข้อผิดพลาด",
+  };
+
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100">
-      {/* Top Studio Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1120]/95 px-6 py-4 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+      {/* Top Studio Header (Clean & Focused) */}
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b1120]/95 px-6 py-3 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 hover:text-white"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white"
             >
-              <ArrowLeft className="h-3.5 w-3.5" /> Dashboard
+              <ArrowLeft className="h-3.5 w-3.5" /> หน้าหลัก
             </Link>
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="max-w-xl truncate text-base font-bold text-white">
+                <h1 className="max-w-lg truncate text-sm font-bold text-white sm:text-base">
                   {project.name}
                 </h1>
-                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-orange-300">
-                  {project.status}
+                <span className="shrink-0 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-orange-300">
+                  {statusThaiMap[project.status] || project.status}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
-                Project #{project.id} • {project.entry_mode === "manual_link" ? "Manual Link" : "Offer Fetch"} •{" "}
-                {project.auto_pipeline_mode === "auto" ? "Auto Pipeline" : "Custom Script Mode"}
+              <p className="text-[11px] text-slate-400">
+                Project #{project.id} • {project.entry_mode === "manual_link" ? "วางลิงก์เอง" : "จาก Shopee Offer"} • แผนที่ดูอยู่:{" "}
+                <strong className="text-slate-200">{activeBoardTab === "3shot" ? "3-Shot" : "Multi-Shot"}</strong>
               </p>
             </div>
           </div>
@@ -1249,60 +1418,32 @@ export default function StudioProjectPage() {
             </button>
 
             <button
-              onClick={() => handleRunResearch(false)}
-              disabled={isPipelineBusy}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50"
-            >
-              {busyAction === "research" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Globe className="h-3.5 w-3.5 text-sky-400" />
-              )}
-              1. วิจัย + คัดภาพ
-            </button>
-
-            <button
-              onClick={handleRunDirector}
-              disabled={isPipelineBusy}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-purple-500/50 hover:text-purple-300 disabled:opacity-50"
-            >
-              {busyAction === "director" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Clapperboard className="h-3.5 w-3.5 text-purple-400" />
-              )}
-              2. เขียนบท + Prompt
-            </button>
-
-            <button
-              onClick={() => handleRunFullPhase2(false)}
-              disabled={isPipelineBusy}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-orange-500/20 hover:brightness-110 disabled:opacity-50"
-            >
-              {busyAction === "full_phase2" || project.status === "researching" || project.status === "scripting" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5" />
-              )}
-              รัน Phase 2 ทั้งหมด
-            </button>
-
-            <button
               onClick={handleSaveSettings}
               disabled={saving}
               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600/50 bg-emerald-600/20 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-600/30 disabled:opacity-50"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-              บันทึก
+              บันทึกงาน
             </button>
           </div>
         </div>
       </header>
 
+      {/* 5-Step Guided Sticky Stepper */}
+      <StudioStepper
+        steps={studioSteps}
+        activeStep={activeStep}
+        viewAll={viewAllSteps}
+        recommendedStep={recommendedStep}
+        recommendedText={recommendedText}
+        onSelectStep={goToStep}
+        onToggleViewAll={() => setViewAllSteps((v) => !v)}
+      />
+
       <main className="mx-auto max-w-7xl space-y-6 px-6 py-6">
         {/* Notifications & Errors (Sticky HUD so always visible regardless of scroll position) */}
         {(toast || errorMsg || (!hideProjectError && project.error_message) || progressStep || project.status === "researching" || project.status === "scripting") && (
-          <div className="sticky top-[76px] z-20 space-y-2">
+          <div className="sticky top-[168px] z-20 space-y-2">
             {(progressStep || project.status === "researching" || project.status === "scripting") && (
               <div className="flex items-center gap-3 rounded-2xl border border-orange-500/60 bg-[#1a130b]/95 px-4 py-3.5 shadow-xl backdrop-blur-md">
                 <Loader2 className="h-5 w-5 shrink-0 animate-spin text-orange-400" />
@@ -1459,14 +1600,42 @@ export default function StudioProjectPage() {
           </form>
         )}
 
-        {/* Top Grid: Product Info + Visual Audit Assets (Left 2 cols) & Director Controls (Right 1 col) */}
-        <div className="grid gap-6 lg:grid-cols-3">
-          {/* Left 2 Columns */}
-          <div className="space-y-6 lg:col-span-2">
-            {/* Affiliate Link & Product Summary */}
+        {/* ============================================================ */}
+        {/* STEP 1: Product Info, Dual Affiliate Links & Reference Images */}
+        {/* ============================================================ */}
+        {showStep(1) && (
+          <div id="studio-step-1" className="scroll-mt-44 space-y-5">
+            {/* Step 1 Guide Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-500/30 bg-gradient-to-r from-orange-500/10 via-[#0f172a] to-[#0f172a] px-5 py-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-orange-500 text-sm font-bold text-white shadow">
+                  1
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white sm:text-base">
+                    ขั้นที่ 1: เตรียมข้อมูลสินค้า, ลิงก์ Affiliate &amp; ภาพอ้างอิง
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-300">
+                    1.1 ตรวจหรือดึงลิงก์ Affiliate (Shopee + FB) → 1.2 ปักหมุดภาพสินค้าที่คลีนและตั้งภาพ Hero #1 → จากนั้นกดไปขั้นที่ 2
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => goToStep(2)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white shadow hover:bg-orange-400"
+              >
+                ไปขั้นที่ 2: วิจัย &amp; เขียนบท <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {/* 1.1 Affiliate Link & Product Summary */}
             <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                  <span className="rounded bg-orange-500/20 px-1.5 py-0.5 text-[11px] text-orange-300">
+                    1.1
+                  </span>
                   <Link2 className="h-4 w-4 text-orange-400" />
                   ข้อมูลสินค้าและลิงก์ Affiliate (ขั้นกว่า Sub_id)
                 </h2>
@@ -1639,6 +1808,9 @@ export default function StudioProjectPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                    <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] text-sky-300">
+                      1.2
+                    </span>
                     <ImageIcon className="h-4 w-4 text-sky-400" />
                     ภาพอ้างอิงสินค้า &amp; Gemini Vision Audit ({sortedAssets.length} รูป)
                   </h2>
@@ -1769,6 +1941,121 @@ export default function StudioProjectPage() {
               )}
             </div>
 
+            {/* Step 1 Footer Navigation */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0b1120] px-5 py-3.5">
+              <span className="text-xs text-slate-400">
+                เตรียมลิงก์และคัดภาพอ้างอิงเสร็จแล้ว? ไปขั้นถัดไปเพื่อให้ AI วิจัยสินค้าและเขียนบทได้เลย
+              </span>
+              <button
+                type="button"
+                onClick={() => goToStep(2)}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-500/20 hover:brightness-110"
+              >
+                ไปขั้นที่ 2: วิจัยสินค้า &amp; เขียนบท <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* STEP 2: AI Research, Voice/Style Config & Script Generation  */}
+        {/* ============================================================ */}
+        {showStep(2) && (
+          <div id="studio-step-2" className="scroll-mt-44 space-y-5">
+            {/* Step 2 Guide Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-purple-500/35 bg-gradient-to-r from-purple-500/10 via-[#0f172a] to-[#0f172a] px-5 py-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-purple-500 text-sm font-bold text-white shadow">
+                  2
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white sm:text-base">
+                    ขั้นที่ 2: วิจัยสินค้า, ตั้งค่าโหมดเสียง &amp; เขียนบท Storyboard
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-300">
+                    2.1 เลือกโหมดเสียงและสไตล์คลิป → 2.2 กดปุ่มส้ม &ldquo;รันอัตโนมัติ 1 คลิก&rdquo; (หรือพิมพ์บทเองด้านล่าง) → เสร็จแล้วไปขั้นที่ 3
+                  </p>
+                </div>
+              </div>
+              {hasStoryboard && (
+                <button
+                  type="button"
+                  onClick={() => goToStep(3)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white shadow hover:bg-orange-400"
+                >
+                  ไปขั้นที่ 3: ภาพ &amp; คลิปช็อต <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* 2.1 Primary Action Bar: Auto 1-Click vs Manual Sub-steps */}
+            <div className="rounded-2xl border border-orange-500/35 bg-gradient-to-br from-[#131b31] via-[#0f172a] to-[#0f172a] p-5 space-y-4">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-orange-500/20 px-2 py-0.5 text-[11px] font-bold text-orange-300">
+                      ทางเลือก A (แนะนำ)
+                    </span>
+                    <h3 className="text-sm font-bold text-white">
+                      ให้ AI วิจัยสินค้า + คัดภาพ Hero + เขียนบท &amp; Prompt ให้อัตโนมัติ
+                    </h3>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-400">
+                    กดปุ่มส้มด้านขวาปุ่มเดียวจบ หรือเลือกกดรันแยกทีละขั้นด้านล่างได้
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleRunFullPhase2(false)}
+                  disabled={isPipelineBusy}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-3 text-xs font-bold text-white shadow-lg shadow-orange-500/25 transition hover:brightness-110 disabled:opacity-50"
+                >
+                  {busyAction === "full_phase2" || project.status === "researching" || project.status === "scripting" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
+                  )}
+                  รันวิจัย + เขียนบท &amp; แตกฉากอัตโนมัติ (1 คลิก)
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-3">
+                <span className="text-[11px] text-slate-400">หรือรันแยกทีละส่วน:</span>
+                <button
+                  type="button"
+                  onClick={() => handleRunResearch(false)}
+                  disabled={isPipelineBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50"
+                >
+                  {busyAction === "research" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Globe className="h-3.5 w-3.5 text-sky-400" />
+                  )}
+                  2A. วิจัยสินค้า + คัดภาพอย่างเดียว
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRunDirector}
+                  disabled={isPipelineBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-purple-500/50 hover:text-purple-300 disabled:opacity-50"
+                >
+                  {busyAction === "director" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Clapperboard className="h-3.5 w-3.5 text-purple-400" />
+                  )}
+                  2B. เขียนบท + Prompt อย่างเดียว
+                </button>
+              </div>
+            </div>
+
+            {/* 2.2 Grid: Research Summary (Left) & Voice/Style + Custom Script (Right) */}
+            <div className="grid gap-6 lg:grid-cols-12">
+              {/* Left 7 Cols: Gemini Research Summary */}
+              <div className="space-y-5 lg:col-span-7">
             {/* Gemini Research Summary */}
             <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -1861,14 +2148,14 @@ export default function StudioProjectPage() {
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-slate-700 py-8 text-center text-xs text-slate-500">
-                  ยังไม่มีผลวิจัยสินค้า — กดปุ่ม <strong>&ldquo;1. วิจัย + คัดภาพ&rdquo;</strong> หรือ <strong>&ldquo;รัน Phase 2 ทั้งหมด&rdquo;</strong> ด้านบน
+                  ยังไม่มีผลวิจัยสินค้า — กดปุ่ม <strong>&ldquo;รันวิจัย + เขียนบท &amp; แตกฉากอัตโนมัติ&rdquo;</strong> ด้านบนได้เลย
                 </div>
               )}
             </div>
-          </div>
+              </div>
 
-          {/* Right Column: Voiceover Suitability, Controls, Custom Script */}
-          <div className="space-y-5">
+              {/* Right 5 Cols: Voiceover Suitability, Visual Preset & Custom Script (Path B) */}
+              <div className="space-y-5 lg:col-span-5">
             {/* Voiceover Suitability Recommendation */}
             <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-3">
               <h2 className="flex items-center gap-2 text-sm font-bold text-white">
@@ -1958,12 +2245,12 @@ export default function StudioProjectPage() {
             <div className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                  <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] text-sky-300">
+                    ทางเลือก B
+                  </span>
                   <Wand2 className="h-4 w-4 text-sky-400" />
-                  Custom Script Mode (พิมพ์บทเอง)
+                  พิมพ์บทเอง / ให้ AI ร่างก่อน (Custom Script)
                 </h2>
-                <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] text-sky-300">
-                  BYO Script + Gemini Draft
-                </span>
               </div>
               <p className="text-[11px] text-slate-400">
                 พิมพ์บทเอง หรือกดให้ Gemini ช่วยร่างบทภาษาไทยให้ก่อน แล้วแก้คำตามใจชอบก่อนแตกฉาก 3-Shot / Multi-Shot
@@ -2058,11 +2345,70 @@ export default function StudioProjectPage() {
                 สร้าง Prompt และแตกฉากจากบทนี้
               </button>
             </div>
-          </div>
-        </div>
+              </div>
+            </div>
 
-        {/* Dual Storyboard Viewer & Editor */}
-        <section className="rounded-2xl border border-slate-800 bg-[#0f172a] p-6 space-y-5">
+            {/* Step 2 Footer Navigation */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0b1120] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => goToStep(1)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> ย้อนกลับ: ขั้นที่ 1 (สินค้า &amp; ลิงก์)
+              </button>
+              <button
+                type="button"
+                onClick={() => goToStep(3)}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-500/20 hover:brightness-110"
+              >
+                ไปขั้นที่ 3: ทำภาพ &amp; คลิปแต่ละช็อต <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* STEP 3: Storyboard, Keyframes & Video Clips per Shot         */}
+        {/* ============================================================ */}
+        {showStep(3) && (
+          <div id="studio-step-3" className="scroll-mt-44 space-y-5">
+            {/* Step 3 Guide Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-gradient-to-r from-amber-500/10 via-[#0f172a] to-[#0f172a] px-5 py-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-sm font-bold text-slate-950 shadow">
+                  3
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white sm:text-base">
+                    ขั้นที่ 3: ทำภาพ Keyframe &amp; คลิปวิดีโอแต่ละช็อต
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-300">
+                    3.1 เลือกแผน (3-Shot หรือ Multi-Shot) → 3.2 ก๊อป Prompt ไปเจนเอง / อัปโหลดภาพ-คลิป / หรือเจนผ่าน ComfyUI &amp; AI Video → 3.3 เสร็จแล้วไปขั้นที่ 4
+                  </p>
+                </div>
+              </div>
+              {activeShots.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => goToStep(2)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-purple-500/50 bg-purple-500/15 px-4 py-2 text-xs font-bold text-purple-200 hover:bg-purple-500/25"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" /> กลับไปขั้นที่ 2 เพื่อสร้างบทก่อน
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => goToStep(4)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white shadow hover:bg-orange-400"
+                >
+                  ไปขั้นที่ 4: เสียงพากย์ &amp; ซับไทย <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Dual Storyboard Viewer & Editor */}
+            <section className="rounded-2xl border border-slate-800 bg-[#0f172a] p-6 space-y-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="flex items-center gap-2 text-base font-bold text-white">
@@ -2326,7 +2672,7 @@ export default function StudioProjectPage() {
 
           {activeShots.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-700 py-12 text-center text-xs text-slate-500">
-              ยังไม่มี Storyboard — กด <strong>&ldquo;รัน Phase 2 ทั้งหมด&rdquo;</strong>, <strong>&ldquo;2. เขียนบท + Prompt&rdquo;</strong> หรือใช้ <strong>Custom Script Mode</strong> ด้านบน
+              ยังไม่มี Storyboard — กลับไปขั้นที่ 2 แล้วกด <strong>&ldquo;รันวิจัย + เขียนบท &amp; แตกฉากอัตโนมัติ&rdquo;</strong> หรือใช้ <strong>พิมพ์บทเอง</strong>
             </div>
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
@@ -2669,10 +3015,75 @@ export default function StudioProjectPage() {
               })}
             </div>
           )}
-        </section>
+            </section>
 
-        {/* Phase 3: Thai Voiceover (2-Step Sentence Editor + Multi-Provider Voices) + SRT Subtitles */}
-        <section className="rounded-2xl border border-slate-800 bg-[#0f172a] p-6 space-y-5">
+            {/* Step 3 Footer Navigation */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0b1120] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => goToStep(2)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> ย้อนกลับ: ขั้นที่ 2 (วิจัย &amp; เขียนบท)
+              </button>
+              <button
+                type="button"
+                onClick={() => goToStep(4)}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-500/20 hover:brightness-110"
+              >
+                ไปขั้นที่ 4: เสียงพากย์ &amp; ซับไทย <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* STEP 4: Thai Voiceover (.mp3) & SRT Subtitles                */}
+        {/* ============================================================ */}
+        {showStep(4) && (
+          <div id="studio-step-4" className="scroll-mt-44 space-y-5">
+            {/* Step 4 Guide Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-gradient-to-r from-emerald-500/10 via-[#0f172a] to-[#0f172a] px-5 py-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-sm font-bold text-slate-950 shadow">
+                  4
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white sm:text-base">
+                    ขั้นที่ 4: สร้างเสียงพากย์ไทย (.mp3) &amp; ซับไตเติ้ล (.srt)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-300">
+                    4.1 กดปุ่ม &ldquo;1. ดึงบทพากย์มาแก้ไขเป็นประโยคๆ&rdquo; เพื่อตรวจเว้นวรรค → 4.2 เลือกเสียงแล้วกด &ldquo;2. สร้างเสียงพากย์ + .srt&rdquo; → 4.3 ฟังพรีวิวแล้วไปขั้นที่ 5
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => goToStep(5)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white shadow hover:bg-orange-400"
+              >
+                {isNoVoiceoverMode ? "ข้ามไปขั้นที่ 5: ตัดต่อคลิป" : "ไปขั้นที่ 5: ตัดต่อ & ดาวน์โหลด"}{" "}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {isNoVoiceoverMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-950/25 px-4 py-3 text-xs text-sky-200">
+                <span>
+                  <strong>โหมดไม่มีเสียงพากย์ (Visual/ASMR):</strong> โปรเจกต์นี้ตั้งค่าไม่ใช้เสียงพากย์ คุณสามารถกดข้ามไปขั้นที่ 5 เพื่อตัดต่อใส่เพลง BGM และพาดหัวได้เลย (หรือจะสร้างเสียงด้านล่างก็ได้)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => goToStep(5)}
+                  className="shrink-0 rounded-lg bg-sky-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-sky-400"
+                >
+                  ข้ามไปขั้นที่ 5 →
+                </button>
+              </div>
+            )}
+
+            {/* Phase 3: Thai Voiceover (2-Step Sentence Editor + Multi-Provider Voices) + SRT Subtitles */}
+            <section className="rounded-2xl border border-slate-800 bg-[#0f172a] p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="flex items-center gap-2 text-base font-bold text-white">
@@ -2976,86 +3387,77 @@ export default function StudioProjectPage() {
                 className="w-full rounded-lg border border-slate-700 bg-[#070b14] p-2.5 font-mono text-[11px] leading-relaxed text-slate-200 focus:border-sky-500 focus:outline-none"
               />
             </div>
-          </div>
-        </section>
+              </div>
+            </section>
 
-        {/* Phase 3: 1-Click Project Pack Export */}
-        <section className="rounded-2xl border border-orange-500/30 bg-gradient-to-br from-[#0f172a] via-[#131b31] to-[#0f172a] p-6 space-y-4">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-bold text-white">
-                <FolderOutput className="h-5 w-5 text-orange-400" />
-                1-Click Project Pack Export
-              </h2>
-              <p className="text-xs text-slate-400">
-                จัดเรียงภาพสินค้าอ้างอิง (`01_product_refs`), ภาพ 9:16 Keyframes (`02_keyframes_*`), เสียง + ซับไตเติ้ล (`03_audio_sub`) และ `04_production_sheet.md` พร้อมไฟล์ `.zip`
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-2.5">
+            {/* Step 4 Footer Navigation */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0b1120] px-5 py-3.5">
               <button
                 type="button"
-                onClick={handleExportPack}
-                disabled={isPipelineBusy}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-500/20 hover:brightness-110 disabled:opacity-50"
+                onClick={() => goToStep(3)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white"
               >
-                {busyAction === "export" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <FolderOutput className="h-4 w-4" />
-                )}
-                1-Click Export โฟลเดอร์งาน
+                <ArrowLeft className="h-3.5 w-3.5" /> ย้อนกลับ: ขั้นที่ 3 (ภาพ &amp; คลิปช็อต)
               </button>
-
-              <a
-                href={`${API_BASE}/api/projects/${project.id}/export-zip`}
-                className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-600/20 px-4 py-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-600/30"
+              <button
+                type="button"
+                onClick={() => goToStep(5)}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-500/20 hover:brightness-110"
               >
-                <Download className="h-4 w-4" />
-                ดาวน์โหลด .zip
-              </a>
+                ไปขั้นที่ 5: ตัดต่อรวมคลิป &amp; ดาวน์โหลด <ArrowRight className="h-4 w-4" />
+              </button>
             </div>
           </div>
+        )}
 
-          {(exportResult || project.export_dir) && (
-            <div className="rounded-xl border border-slate-800 bg-[#070b14] p-4 text-xs space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-emerald-300">
-                  Path โฟลเดอร์งานในเครื่อง:
+        {/* ============================================================ */}
+        {/* STEP 5: Final Auto Video Render, Affiliate Links & Export    */}
+        {/* ============================================================ */}
+        {showStep(5) && (
+          <div id="studio-step-5" className="scroll-mt-44 space-y-5">
+            {/* Step 5 Guide Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-500/40 bg-gradient-to-r from-violet-500/15 via-[#0f172a] to-[#0f172a] px-5 py-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-500 text-sm font-bold text-white shadow">
+                  5
                 </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white sm:text-base">
+                    ขั้นที่ 5: ตัดต่อรวมคลิป 9:16 &amp; ดาวน์โหลดพร้อมโพสต์
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-300">
+                    5.1 ปรับสไตล์ฟอนต์/พาดหัว + เลือกเพลง BGM → 5.2 กด Render 9:16 MP4 → 5.3 ดาวน์โหลดคลิป &amp; คัดลอกลิงก์ Shopee / FB ไปโพสต์
+                  </p>
+                </div>
+              </div>
+
+              <div className="inline-flex rounded-xl border border-slate-700 bg-[#070b14] p-1">
                 <button
                   type="button"
-                  onClick={() =>
-                    copyText(
-                      exportResult?.export_dir || project.export_dir || "",
-                      "Export Folder Path"
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                  onClick={() => setActiveBoardTab("3shot")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    activeBoardTab === "3shot"
+                      ? "bg-violet-500 text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
                 >
-                  <Copy className="h-3 w-3" /> คัดลอก Path
+                  แผน 3-Shot ({shots3.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveBoardTab("multishot")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    activeBoardTab === "multishot"
+                      ? "bg-violet-500 text-white"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  แผน Multi-Shot ({shotsMulti.length})
                 </button>
               </div>
-              <div className="break-all font-mono text-[11px] text-amber-300">
-                {exportResult?.export_dir || project.export_dir}
-              </div>
-              {exportResult?.files && exportResult.files.length > 0 && (
-                <div className="pt-2">
-                  <div className="mb-1 text-[11px] font-medium text-slate-400">
-                    ไฟล์ที่ส่งออก ({exportResult.files.length} ไฟล์):
-                  </div>
-                  <div className="grid max-h-36 gap-1 overflow-y-auto font-mono text-[10px] text-slate-300 sm:grid-cols-2">
-                    {exportResult.files.map((f, i) => (
-                      <div key={i}>• {f}</div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
-          )}
-        </section>
 
-        {/* Phase 4: Auto Video Assembler (BGM + Switches + FFmpeg Render + 9:16 Player) */}
+            {/* Phase 4: Auto Video Assembler (BGM + Switches + FFmpeg Render + 9:16 Player) */}
         {(() => {
           const finalAsset = project.assets.find(
             (a) => a.source_type === "final_video" && a.shot_mode === activeBoardTab
@@ -3330,6 +3732,188 @@ export default function StudioProjectPage() {
             </section>
           );
         })()}
+
+            {/* 5.2 Quick Copy Affiliate Links & Caption for Posting */}
+            {(affiliateLinkShopee || affiliateLinkFb || affiliateLink || research?.caption_th) && (
+              <section className="rounded-2xl border border-emerald-500/30 bg-[#0f172a] p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[11px] text-emerald-300">
+                      พร้อมโพสต์
+                    </span>
+                    <Link2 className="h-4 w-4 text-emerald-400" />
+                    คัดลอกลิงก์ Affiliate &amp; แคปชันสำหรับลงคลิป
+                  </h2>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {affiliateLinkShopee && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-xs">
+                      <span className="shrink-0 font-bold text-orange-300">Shopee:</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-orange-100">
+                        {affiliateLinkShopee}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyText(affiliateLinkShopee, "ลิงก์ Shopee")}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-orange-500 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-orange-400"
+                      >
+                        <Copy className="h-3 w-3" /> คัดลอก
+                      </button>
+                    </div>
+                  )}
+                  {affiliateLinkFb && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs">
+                      <span className="shrink-0 font-bold text-sky-300">FB:</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-sky-100">
+                        {affiliateLinkFb}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyText(affiliateLinkFb, "ลิงก์ FB")}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-sky-500"
+                      >
+                        <Copy className="h-3 w-3" /> คัดลอก
+                      </button>
+                    </div>
+                  )}
+                  {!affiliateLinkShopee && !affiliateLinkFb && affiliateLink && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs md:col-span-2">
+                      <span className="shrink-0 font-bold text-emerald-300">Affiliate:</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-emerald-100">
+                        {affiliateLink}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyText(affiliateLink, "Affiliate Link")}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
+                      >
+                        <Copy className="h-3 w-3" /> คัดลอก
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {research?.caption_th && (
+                  <div className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-[#0b1120] p-3 text-xs sm:flex-row sm:items-start sm:justify-between">
+                    <div className="space-y-1">
+                      <div className="font-semibold text-emerald-300">แคปชันแนะนำ:</div>
+                      <p className="text-slate-200">{research.caption_th}</p>
+                      {research.hashtags && research.hashtags.length > 0 && (
+                        <p className="text-sky-400">{research.hashtags.join(" ")}</p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(
+                          `${research.caption_th}${
+                            research.hashtags?.length ? `\n\n${research.hashtags.join(" ")}` : ""
+                          }`,
+                          "แคปชันและแฮชแท็ก"
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:border-emerald-500/50 hover:text-white"
+                    >
+                      <Copy className="h-3 w-3" /> คัดลอกแคปชัน
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 5.3 1-Click Project Pack Export (Optional Backup / CapCut Package) */}
+            <section className="rounded-2xl border border-orange-500/30 bg-gradient-to-br from-[#0f172a] via-[#131b31] to-[#0f172a] p-6 space-y-4">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="flex items-center gap-2 text-base font-bold text-white">
+                    <FolderOutput className="h-5 w-5 text-orange-400" />
+                    ส่งออกแพ็กเกจไฟล์ทั้งหมด (1-Click Project Pack Export)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    สำหรับนำไปตัดต่อต่อใน CapCut หรือเก็บสำรอง: รวมรูปสินค้า (`01_product_refs`), ภาพ 9:16 (`02_keyframes_*`), เสียง+ซับ (`03_audio_sub`) และ `04_production_sheet.md` เป็น `.zip`
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleExportPack}
+                    disabled={isPipelineBusy}
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-500/20 hover:brightness-110 disabled:opacity-50"
+                  >
+                    {busyAction === "export" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <FolderOutput className="h-4 w-4" />
+                    )}
+                    1-Click Export โฟลเดอร์งาน
+                  </button>
+
+                  <a
+                    href={`${API_BASE}/api/projects/${project.id}/export-zip`}
+                    className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-600/20 px-4 py-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-600/30"
+                  >
+                    <Download className="h-4 w-4" />
+                    ดาวน์โหลด .zip
+                  </a>
+                </div>
+              </div>
+
+              {(exportResult || project.export_dir) && (
+                <div className="rounded-xl border border-slate-800 bg-[#070b14] p-4 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-emerald-300">
+                      Path โฟลเดอร์งานในเครื่อง:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(
+                          exportResult?.export_dir || project.export_dir || "",
+                          "Export Folder Path"
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                    >
+                      <Copy className="h-3 w-3" /> คัดลอก Path
+                    </button>
+                  </div>
+                  <div className="break-all font-mono text-[11px] text-amber-300">
+                    {exportResult?.export_dir || project.export_dir}
+                  </div>
+                  {exportResult?.files && exportResult.files.length > 0 && (
+                    <div className="pt-2">
+                      <div className="mb-1 text-[11px] font-medium text-slate-400">
+                        ไฟล์ที่ส่งออก ({exportResult.files.length} ไฟล์):
+                      </div>
+                      <div className="grid max-h-36 gap-1 overflow-y-auto font-mono text-[10px] text-slate-300 sm:grid-cols-2">
+                        {exportResult.files.map((f, i) => (
+                          <div key={i}>• {f}</div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Step 5 Footer Navigation */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0b1120] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => goToStep(4)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> ย้อนกลับ: ขั้นที่ 4 (เสียงพากย์ &amp; ซับไทย)
+              </button>
+              <Link
+                href="/"
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow hover:bg-emerald-500"
+              >
+                <CheckCircle2 className="h-4 w-4" /> เสร็จสิ้น — กลับหน้าหลัก
+              </Link>
+            </div>
+          </div>
+        )}
       </main>
 
       <SettingsModal
