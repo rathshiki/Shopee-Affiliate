@@ -34,6 +34,8 @@ from backend.schemas import (
     RegenerateShotRequest,
     RenderVideoOut,
     RenderVideoRequest,
+    SuggestSceneBackgroundOut,
+    SuggestSceneBackgroundRequest,
     TTSSentenceItem,
     TTSVoiceItem,
     UpdateSrtRequest,
@@ -54,6 +56,7 @@ from backend.services.gemini_keyframes import (
 )
 from backend.services.gemini_research import run_visual_audit, run_web_research
 from backend.services.image_downloader import download_gallery_images
+from backend.services.scene_recommender import suggest_scene_background
 from backend.services.serializers import asset_to_out, job_to_out, project_to_out
 from backend.services.tts_service import (
     generate_project_tts_and_srt,
@@ -278,6 +281,8 @@ def update_project(project_id: int, req: ProjectUpdate, db: Session = Depends(ge
         project.audio_mode = req.audio_mode
     if req.visual_preset is not None:
         project.visual_preset = req.visual_preset
+    if req.scene_background is not None:
+        project.scene_background = req.scene_background.strip() or None
     if req.custom_script is not None:
         project.custom_script = req.custom_script
     if req.storyboard_3shot is not None:
@@ -781,6 +786,27 @@ async def trigger_research_and_audit(
         db.commit()
 
     return await _run_phase2_action(db, project, "run-research", "researching", _work)
+
+
+@router.post("/{project_id}/suggest-scene-background", response_model=SuggestSceneBackgroundOut)
+async def trigger_suggest_scene_background(
+    project_id: int,
+    req: Optional[SuggestSceneBackgroundRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+):
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    res = await suggest_scene_background(db, project, force=bool(req.force) if req else True)
+    db.refresh(project)
+    return SuggestSceneBackgroundOut(
+        scene_background=res["scene_background"],
+        reason=res.get("reason", ""),
+        source=res.get("source", "ai"),
+        presets=res.get("presets", []),
+        project=project_to_out(project),
+    )
 
 
 @router.post("/{project_id}/run-director", response_model=ProjectOut)

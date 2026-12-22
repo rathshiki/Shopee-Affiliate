@@ -101,6 +101,7 @@ class ProjectUpdate(BaseModel):
     affiliate_sub_id_1: Optional[str] = None
     audio_mode: Optional[str] = None
     visual_preset: Optional[str] = None
+    scene_background: Optional[str] = None
     custom_script: Optional[str] = None
     storyboard_3shot: Optional[list[dict[str, Any]]] = None
     storyboard_multishot: Optional[list[dict[str, Any]]] = None
@@ -149,6 +150,7 @@ class ProjectOut(BaseModel):
     affiliate_sub_id_1: Optional[str] = None
     audio_mode: str
     visual_preset: str
+    scene_background: Optional[str] = None
     custom_script: Optional[str] = None
     voiceover_recommendation: Optional[str] = None
     voiceover_reason: Optional[str] = None
@@ -164,6 +166,18 @@ class ProjectOut(BaseModel):
     updated_at: datetime
     product: Optional[ProductOut] = None
     assets: list[ProductAssetOut] = Field(default_factory=list)
+
+
+class SuggestSceneBackgroundRequest(BaseModel):
+    force: bool = True
+
+
+class SuggestSceneBackgroundOut(BaseModel):
+    scene_background: str
+    reason: str = ""
+    source: str = "ai"  # "ai" | "research" | "fallback"
+    presets: list[str] = Field(default_factory=list)
+    project: Optional[ProjectOut] = None
 
 
 class ExtensionJobOut(BaseModel):

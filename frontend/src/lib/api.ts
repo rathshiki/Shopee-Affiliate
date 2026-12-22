@@ -11,6 +11,7 @@ import type {
   ProductAsset,
   Project,
   RenderVideoResult,
+  SuggestSceneBackgroundResult,
   TTSSentenceItem,
   TTSVoiceItem,
   TextStyleConfig,
@@ -180,6 +181,7 @@ export async function updateProject(
       | "affiliate_sub_id_1"
       | "audio_mode"
       | "visual_preset"
+      | "scene_background"
       | "custom_script"
       | "storyboard_3shot"
       | "storyboard_multishot"
@@ -263,6 +265,19 @@ export async function runFullPhase2(
   return apiFetch<Project>(
     `/api/projects/${projectId}/run-phase2${promptOnly ? "?prompt_only=true" : ""}`,
     { method: "POST" }
+  );
+}
+
+export async function suggestSceneBackground(
+  projectId: number,
+  force = true
+): Promise<SuggestSceneBackgroundResult> {
+  return apiFetch<SuggestSceneBackgroundResult>(
+    `/api/projects/${projectId}/suggest-scene-background`,
+    {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    }
   );
 }
 

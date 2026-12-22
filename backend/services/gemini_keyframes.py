@@ -26,6 +26,8 @@ def build_global_visual_bible(project: Project) -> str:
     product = project.product
     title = product.title if product else project.name
     preset = project.visual_preset or "Full Review Showcase"
+    scene_bg = (project.scene_background or "").strip()
+    is_live_seller = "live seller" in preset.lower()
 
     specs_summary = ""
     if project.research_summary_json:
@@ -37,8 +39,15 @@ def build_global_visual_bible(project: Project) -> str:
         except Exception:
             pass
 
+    bg_clause = f"Consistent Scene Background: '{scene_bg}'. " if scene_bg else ""
+    live_clause = (
+        "Live-Seller Desk Framing: showcase the product cleanly arranged on a foreground display desk/counter with natural presenter hands picking up, rotating, or pointing at key features. "
+        if is_live_seller
+        else ""
+    )
+
     return (
-        f"GlobalVisualBible -> Product: '{title}'. Visual Style Preset: '{preset}'. {specs_summary} "
+        f"GlobalVisualBible -> Product: '{title}'. Visual Style Preset: '{preset}'. {bg_clause}{live_clause}{specs_summary} "
         "Maintain consistent photorealistic studio/UGC lighting, natural skin tones, crisp commercial color grading, "
         "and strict physical continuity of the exact product shape, color, materials, logo, and packaging typography across every shot."
     )

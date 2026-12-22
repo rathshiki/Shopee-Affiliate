@@ -129,7 +129,9 @@ async def run_web_research(
   "real_user_review_insights": ["อินไซต์จุดเด่นที่ผู้ซื้อมักให้ความสำคัญ 1", "2"],
   "target_audience": "กลุ่มเป้าหมายหลัก",
   "usage_scenarios": ["สถานการณ์ใช้งาน 1", "สถานการณ์ใช้งาน 2"],
-  "suggested_hooks_th": ["ประโยค Hook 1", "ประโยค Hook 2", "ประโยค Hook 3"]
+  "suggested_hooks_th": ["ประโยค Hook 1", "ประโยค Hook 2", "ประโยค Hook 3"],
+  "recommended_scene_background": "สถานที่ฉากหลังตั้งต้นสำหรับถ่ายคลิปไลฟ์ขายของ/รีวิวที่เหมาะกับสินค้านี้ที่สุด (เช่น 'บรรยากาศห้องนั่งเล่นในบ้าน โต๊ะไม้โทนอบอุ่น', 'โกดังสินค้า / คลังพัสดุมีกล่องวางซ้อนด้านหลัง', 'โต๊ะในห้องครัว / เคาน์เตอร์ครัวสว่างสะอาดตา', 'สวนหลังบ้าน / ระเบียงบ้านแสงธรรมชาติ', 'เคาน์เตอร์อ่างล้างหน้าในห้องน้ำ / มุมซักล้าง', 'ร้านอะไหล่ / มุมอู่ซ่อมรถมีชั้นวางของ' หรือสถานที่ที่เข้ากับสินค้า)",
+  "recommended_scene_background_reason": "เหตุผลสั้นๆ 1 ประโยคว่าทำไมฉากหลังนี้เหมาะกับสินค้านี้"
 }}"""
 
     try:
@@ -157,6 +159,10 @@ async def run_web_research(
     research_data["sources"] = sources
     if used_fallback_note:
         research_data["fallback_note"] = used_fallback_note
+
+    rec_scene = str(research_data.get("recommended_scene_background") or "").strip()
+    if rec_scene and not (project.scene_background or "").strip():
+        project.scene_background = rec_scene
 
     project.research_summary_json = json.dumps(research_data, ensure_ascii=False)
     db.commit()

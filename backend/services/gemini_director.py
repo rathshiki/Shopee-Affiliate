@@ -15,6 +15,34 @@ from backend.services.gemini_client import (
 )
 
 
+from backend.services.scene_recommender import suggest_scene_background
+
+
+def _build_visual_and_scene_direction(project: Project) -> str:
+    """Build cohesive visual style + scene background instructions for prompts."""
+    preset = (project.visual_preset or "Full Review Showcase").strip()
+    scene_bg = (project.scene_background or "").strip()
+    is_live_seller = "live seller" in preset.lower()
+
+    lines = [f"Selected Visual Preset: {preset}"]
+    if scene_bg:
+        lines.append(f"Selected Scene Background / Setting: {scene_bg}")
+
+    if is_live_seller:
+        bg_desc = scene_bg or "neat real-world Thai home / studio desk matching the product category"
+        lines.append(
+            "Live Seller Desk Showcase Template Rules (Keep standard Shot role order UNCHANGED):\n"
+            "- Visual Framing (9:16 Vertical): Authentic Thai live-seller showcase camera setup — product(s) neatly arranged/standing in sharp focus on a clean foreground display table/counter with natural room depth behind.\n"
+            f"- Scene Background: Render every shot consistently in '{bg_desc}' with natural warm daylight or clean indoor live-stream lighting and realistic depth-of-field.\n"
+            "- Hand & Presenter Interaction: Natural Thai presenter hand/forearm enters gently from lower/side frame to pick up, hold, rotate, or index-finger-point at key product features/labels while keeping the product upright and unobscured inside the center Safe Zone.\n"
+            "- Shot Sequence Continuity: Follow the exact requested shot roles (e.g., 3-Shot: Hook -> Showcase/Demo -> Hero CTA; Multi-Shot: Hook -> Problem -> Detail/Spec -> Usage Demo -> Benefit -> Hero CTA) within this live-seller desk setting."
+        )
+    elif scene_bg:
+        lines.append(f"Scene Environment Continuity: Set scenes coherently in '{scene_bg}' while preserving the chosen visual preset.")
+
+    return "\n".join(lines)
+
+
 def _build_product_context(project: Project) -> str:
     product: Optional[Product] = project.product
     title = product.title if product else project.name
@@ -61,6 +89,9 @@ async def run_director_engine(db: Session, project: Project) -> dict[str, Any]:
     context = _build_product_context(project)
     audio_mode = project.audio_mode or "auto"
     visual_preset = project.visual_preset or "Full Review Showcase"
+    if "live seller" in visual_preset.lower() and not (project.scene_background or "").strip():
+        await suggest_scene_background(db, project, force=False)
+    visual_scene_direction = _build_visual_and_scene_direction(project)
 
     audio_instruction = {
         "auto": (
@@ -83,7 +114,7 @@ Analyze the product below and create a complete dual-format video production pla
 
 {context}
 
-Selected Visual Preset: {visual_preset}
+{visual_scene_direction}
 User Audio Mode Setting: {audio_mode}
 Audio Direction: {audio_instruction}
 
@@ -221,6 +252,9 @@ async def generate_storyboards_from_custom_script(
     project.custom_script = custom_script.strip()
     context = _build_product_context(project)
     visual_preset = project.visual_preset or "Full Review Showcase"
+    if "live seller" in visual_preset.lower() and not (project.scene_background or "").strip():
+        await suggest_scene_background(db, project, force=False)
+    visual_scene_direction = _build_visual_and_scene_direction(project)
 
     prompt = f"""You are a Thai Affiliate Video Director.
 The user wrote their own Thai script below. Do NOT rewrite or invent an unrelated script — parse and split the user's exact Thai script logically into timed scenes for BOTH:
@@ -230,7 +264,7 @@ The user wrote their own Thai script below. Do NOT rewrite or invent an unrelate
 Product Context:
 {context}
 
-Visual Preset: {visual_preset}
+{visual_scene_direction}
 
 User's Custom Thai Script:
 \"\"\"
@@ -312,6 +346,9 @@ async def draft_custom_script_with_gemini(
     model = get_text_model(db)
     context = _build_product_context(project)
     visual_preset = project.visual_preset or "Full Review Showcase"
+    if "live seller" in visual_preset.lower() and not (project.scene_background or "").strip():
+        await suggest_scene_background(db, project, force=False)
+    visual_scene_direction = _build_visual_and_scene_direction(project)
 
     length_desc = {
         "short_15s": "ความยาวสั้น ~12-18 วินาที (ประมาณ 3-5 ประโยคสั้นๆ กระชับ เหมาะกับคลิป 3-Shot)",
@@ -327,7 +364,7 @@ async def draft_custom_script_with_gemini(
 ข้อมูลสินค้า:
 {context}
 
-สไตล์คลิป (Visual Preset): {visual_preset}
+{visual_scene_direction}
 สไตล์การพูดที่ผู้ใช้เลือก: {style}
 ความยาวที่ต้องการ: {length_desc}
 จุดเน้นเพิ่มเติมจากผู้ใช้: {extra_notes}

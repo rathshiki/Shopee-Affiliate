@@ -56,6 +56,7 @@ def _ensure_sqlite_columns() -> None:
             ("affiliate_link_shopee", "TEXT"),
             ("affiliate_link_fb", "TEXT"),
             ("affiliate_sub_id_1", "VARCHAR(100)"),
+            ("scene_background", "TEXT"),
         ],
     }
 

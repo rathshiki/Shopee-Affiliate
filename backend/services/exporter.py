@@ -79,6 +79,7 @@ def _build_production_sheet_md(project: Project) -> str:
         f"- **Product URL:** {product.product_url if product else '-'}",
         f"- **Price:** {product.price_text or (f'฿{product.price}' if product and product.price else '-')}",
         f"- **Visual Preset:** {project.visual_preset}",
+        f"- **Scene Background:** {project.scene_background or '-'}",
         f"- **Audio Mode:** {project.audio_mode} (AI แนะนำ: {project.voiceover_recommendation or '-'})",
         f"- **Voiceover Note:** {project.voiceover_reason or '-'}",
         "",

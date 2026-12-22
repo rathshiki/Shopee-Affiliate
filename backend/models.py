@@ -76,7 +76,8 @@ class Project(Base):
 
     # Studio preferences (Phase 2 & 3 ready)
     audio_mode = Column(String(32), nullable=False, default="auto")  # auto | with_voiceover | no_voiceover
-    visual_preset = Column(String(64), nullable=False, default="Full Review Showcase")
+    visual_preset = Column(String(128), nullable=False, default="Full Review Showcase")
+    scene_background = Column(Text, nullable=True)
     custom_script = Column(Text, nullable=True)
 
     # AI Pipeline outputs (Phase 2 & 3)

@@ -65,6 +65,7 @@ def project_to_out(project: Project) -> ProjectOut:
         affiliate_sub_id_1=project.affiliate_sub_id_1,
         audio_mode=project.audio_mode,
         visual_preset=project.visual_preset,
+        scene_background=project.scene_background,
         custom_script=project.custom_script,
         voiceover_recommendation=project.voiceover_recommendation,
         voiceover_reason=project.voiceover_reason,

@@ -62,6 +62,8 @@ export interface ResearchSummary {
   suggested_hooks_th?: string[];
   caption_th?: string;
   hashtags?: string[];
+  recommended_scene_background?: string;
+  recommended_scene_background_reason?: string;
   sources?: ResearchSource[];
   raw_notes?: string;
 }
@@ -91,6 +93,7 @@ export interface Project {
   affiliate_sub_id_1: string | null;
   audio_mode: "auto" | "with_voiceover" | "no_voiceover" | string;
   visual_preset: string;
+  scene_background: string | null;
   custom_script: string | null;
   voiceover_recommendation: "with_voiceover" | "no_voiceover" | string | null;
   voiceover_reason: string | null;
@@ -242,4 +245,12 @@ export interface TTSVoiceItem {
   provider: "google_free" | "edge_tts" | "gemini_tts" | string;
   requires_api_key: boolean;
   description: string;
+}
+
+export interface SuggestSceneBackgroundResult {
+  scene_background: string;
+  reason: string;
+  source: "ai" | "research" | "fallback" | "existing" | string;
+  presets: string[];
+  project: Project | null;
 }

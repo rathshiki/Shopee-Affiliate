@@ -79,6 +79,7 @@ import {
   runProjectResearch,
   setHeroAsset,
   submitManualFallback,
+  suggestSceneBackground,
   toggleAssetPin,
   updateAppSettings,
   updateProject,
@@ -110,6 +111,18 @@ const VISUAL_PRESETS = [
   "Lifestyle Usage Demo (สาธิตการใช้งานจริง)",
   "ASMR Unboxing & Texture (แกะกล่องโชว์ผิวสัมผัส)",
   "Full Review Showcase (รีวิวเน้นจุดขายและสเปก)",
+  "Live Seller Desk Showcase (ไลฟ์ขายของ วางสวยๆ หยิบจับ/ชี้จุดเด่น)",
+];
+
+const SCENE_BACKGROUND_CHIPS = [
+  "บรรยากาศห้องนั่งเล่นในบ้าน โต๊ะไม้โทนอบอุ่น",
+  "โกดังสินค้า / คลังพัสดุมีกล่องวางซ้อนด้านหลัง",
+  "โต๊ะในห้องครัว / เคาน์เตอร์ครัวสว่างสะอาดตา",
+  "สวนหลังบ้าน / ระเบียงบ้านแสงธรรมชาติ",
+  "เคาน์เตอร์อ่างล้างหน้าในห้องน้ำ / มุมซักล้าง",
+  "ร้านอะไหล่ / มุมอู่ซ่อมรถมีชั้นวางของ",
+  "โต๊ะรีวิวสกินแคร์/น้ำหอม สตูดิโอไลฟ์ขายของ",
+  "โต๊ะทำงาน / มุมแอดมินสายเทคและแกดเจ็ต",
 ];
 
 export default function StudioProjectPage() {
@@ -137,6 +150,10 @@ export default function StudioProjectPage() {
   const [affiliateSubId1, setAffiliateSubId1] = useState("");
   const [audioMode, setAudioMode] = useState("auto");
   const [visualPreset, setVisualPreset] = useState(VISUAL_PRESETS[3]);
+  const [sceneBackground, setSceneBackground] = useState("");
+  const [sceneBgReason, setSceneBgReason] = useState<string | null>(null);
+  const [scenePresets, setScenePresets] = useState<string[]>(SCENE_BACKGROUND_CHIPS);
+  const [suggestingSceneBg, setSuggestingSceneBg] = useState(false);
   const [customScript, setCustomScript] = useState("");
   const [draftScriptStyle, setDraftScriptStyle] = useState(
     "รีวิวป้ายยาแบบเพื่อนเล่า (เป็นกันเอง)"
@@ -255,6 +272,10 @@ export default function StudioProjectPage() {
     setAffiliateSubId1(data.affiliate_sub_id_1 || "");
     setAudioMode(data.audio_mode || "auto");
     setVisualPreset(data.visual_preset || VISUAL_PRESETS[3]);
+    setSceneBackground(
+      data.scene_background || data.research_summary?.recommended_scene_background || ""
+    );
+    setSceneBgReason(data.research_summary?.recommended_scene_background_reason || null);
     const loadedScript = data.custom_script || "";
     lastSavedCustomScriptRef.current = loadedScript;
     setCustomScript(loadedScript);
@@ -450,6 +471,7 @@ export default function StudioProjectPage() {
       affiliate_sub_id_1: affiliateSubId1,
       audio_mode: audioMode,
       visual_preset: visualPreset,
+      scene_background: sceneBackground,
       custom_script: customScript,
       storyboard_3shot: shots3.length > 0 ? shots3 : undefined,
       storyboard_multishot: shotsMulti.length > 0 ? shotsMulti : undefined,
@@ -468,6 +490,7 @@ export default function StudioProjectPage() {
         affiliate_sub_id_1: affiliateSubId1,
         audio_mode: audioMode,
         visual_preset: visualPreset,
+        scene_background: sceneBackground,
         custom_script: customScript,
         storyboard_3shot: shots3.length > 0 ? shots3 : undefined,
         storyboard_multishot: shotsMulti.length > 0 ? shotsMulti : undefined,
@@ -478,6 +501,38 @@ export default function StudioProjectPage() {
       setErrorMsg(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSuggestSceneBg(force = true, quiet = false) {
+    if (!project) return;
+    setSuggestingSceneBg(true);
+    if (!quiet) setErrorMsg(null);
+    try {
+      const res = await suggestSceneBackground(project.id, force);
+      if (res.scene_background) {
+        setSceneBackground(res.scene_background);
+      }
+      if (res.reason) {
+        setSceneBgReason(res.reason);
+      }
+      if (Array.isArray(res.presets) && res.presets.length > 0) {
+        setScenePresets(res.presets);
+      }
+      if (res.scene_background) {
+        setProject((prev) =>
+          prev ? { ...prev, scene_background: res.scene_background } : prev
+        );
+      }
+      if (!quiet) {
+        setToast(`AI แนะนำฉากหลัง: ${res.scene_background}`);
+      }
+    } catch (err) {
+      if (!quiet) {
+        setErrorMsg(err instanceof Error ? err.message : "แนะนำฉากหลังไม่สำเร็จ");
+      }
+    } finally {
+      setSuggestingSceneBg(false);
     }
   }
 
@@ -2293,12 +2348,41 @@ export default function StudioProjectPage() {
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300">
-                  สไตล์คลิป (Visual Preset)
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-300">
+                    สไตล์คลิป (Visual Preset)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const livePreset = VISUAL_PRESETS[4];
+                      setVisualPreset(livePreset);
+                      if (!sceneBackground.trim()) {
+                        void handleSuggestSceneBg(false, true);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                      visualPreset.toLowerCase().includes("live seller")
+                        ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
+                        : "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-orange-500/40 hover:text-orange-200"
+                    }`}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    เทมเพลตไลฟ์ขายของ
+                  </button>
+                </div>
                 <select
                   value={visualPreset}
-                  onChange={(e) => setVisualPreset(e.target.value)}
+                  onChange={(e) => {
+                    const nextPreset = e.target.value;
+                    setVisualPreset(nextPreset);
+                    if (
+                      nextPreset.toLowerCase().includes("live seller") &&
+                      !sceneBackground.trim()
+                    ) {
+                      void handleSuggestSceneBg(false, true);
+                    }
+                  }}
                   className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2.5 text-xs text-white focus:border-orange-500 focus:outline-none"
                 >
                   {VISUAL_PRESETS.map((p) => (
@@ -2307,6 +2391,66 @@ export default function StudioProjectPage() {
                     </option>
                   ))}
                 </select>
+
+                <div className="mt-3 rounded-xl border border-slate-800 bg-[#070b14]/90 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-medium text-slate-200">
+                        ฉากหลัง / สถานที่ถ่ายทำ (Scene Background)
+                      </span>
+                      <p className="text-[11px] text-slate-400">
+                        วางสินค้าบนโต๊ะสวยๆ หยิบจับ/ชี้จุดเด่น — การเรียง Shot Scene ยังคงเหมือนเดิม
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={suggestingSceneBg}
+                      onClick={() => void handleSuggestSceneBg(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-orange-500/40 bg-orange-500/10 px-2.5 py-1 text-[11px] font-medium text-orange-300 hover:bg-orange-500/20 disabled:opacity-50"
+                    >
+                      {suggestingSceneBg ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Wand2 className="h-3 w-3" />
+                      )}
+                      ให้ AI เลือกฉากหลังให้
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={sceneBackground}
+                    onChange={(e) => setSceneBackground(e.target.value)}
+                    placeholder="เช่น โกดังสินค้า, บรรยากาศบ้าน, โต๊ะในห้องครัว, สวนในบ้าน, ห้องน้ำ หรือพิมพ์เอง..."
+                    className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
+                  />
+
+                  {sceneBgReason && (
+                    <p className="mt-1.5 text-[11px] text-emerald-300/90">
+                      AI แนะนำ: {sceneBgReason}
+                    </p>
+                  )}
+
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {scenePresets.map((preset) => {
+                      const active = sceneBackground.trim() === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setSceneBackground(preset)}
+                          className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
+                            active
+                              ? "border-orange-500 bg-orange-500/20 text-orange-200"
+                              : "border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-slate-500 hover:text-white"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
 
