@@ -52,6 +52,7 @@ import {
   QuotaError,
   WS_BASE,
   deleteBgm,
+  deleteProjectShot,
   draftCustomScript,
   exportProjectPack,
   fetchProjectAffiliateLinks,
@@ -152,6 +153,17 @@ export default function StudioProjectPage() {
   const [showSafeZone, setShowSafeZone] = useState<boolean>(true);
   const [uploadingShotKey, setUploadingShotKey] = useState<string | null>(null);
   const [regeneratingShotKey, setRegeneratingShotKey] = useState<string | null>(null);
+  const [deletingShotKey, setDeletingShotKey] = useState<string | null>(null);
+  const [deleteShotModal, setDeleteShotModal] = useState<{
+    shotMode: "3shot" | "multishot";
+    shot: StoryboardShot;
+    index: number;
+    total: number;
+    nextShotNumber: number | null;
+    prevShotNumber: number | null;
+    hasScript: boolean;
+    hasOnScreenText: boolean;
+  } | null>(null);
   const [videoTiers, setVideoTiers] = useState<VideoBudgetTier[]>([]);
   const [selectedVideoTier, setSelectedVideoTier] = useState<string>("veo_fast");
   const [videoGenScope, setVideoGenScope] = useState<
@@ -730,6 +742,63 @@ export default function StudioProjectPage() {
       setRegeneratingShotKey(null);
       setProgressStep(null);
     }
+  }
+
+  async function executeDeleteShot(
+    shotMode: "3shot" | "multishot",
+    shotNumber: number,
+    moveMode: "discard" | "move_next" | "move_prev"
+  ) {
+    if (!project) return;
+    const key = `${shotMode}-${shotNumber}`;
+    setDeletingShotKey(key);
+    setHideProjectError(true);
+    setErrorMsg(null);
+    setToast(null);
+    try {
+      await saveSettingsQuiet();
+      const updated = await deleteProjectShot(project.id, shotMode, shotNumber, moveMode);
+      setDeleteShotModal(null);
+      // Reset prepared TTS sentences so syncStateFromProject re-syncs cleanly from updated shots
+      setTtsSentences([]);
+      setTtsScriptPreparedMode(null);
+      syncStateFromProject(updated);
+      setToast(
+        moveMode === "move_next"
+          ? `ลบ Shot ${shotNumber} และย้ายข้อความ/บทพากย์ไปแทรกใน Shot ถัดไปแล้ว`
+          : moveMode === "move_prev"
+          ? `ลบ Shot ${shotNumber} และย้ายข้อความ/บทพากย์ไปต่อท้าย Shot ก่อนหน้าแล้ว`
+          : `ลบ Shot ${shotNumber} เรียบร้อยแล้ว`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "ลบ Shot ไม่สำเร็จ");
+    } finally {
+      setDeletingShotKey(null);
+    }
+  }
+
+  function handleRequestDeleteShot(shot: StoryboardShot, idx: number) {
+    const board = activeBoardTab === "3shot" ? shots3 : shotsMulti;
+    const hasScript = Boolean((shot.thai_script_line || "").trim());
+    const hasOnScreenText = Boolean((shot.on_screen_text_th || "").trim());
+    const nextShot = idx + 1 < board.length ? board[idx + 1] : null;
+    const prevShot = idx - 1 >= 0 ? board[idx - 1] : null;
+
+    if (!hasScript && !hasOnScreenText) {
+      void executeDeleteShot(activeBoardTab, shot.shot_number, "discard");
+      return;
+    }
+
+    setDeleteShotModal({
+      shotMode: activeBoardTab,
+      shot,
+      index: idx,
+      total: board.length,
+      nextShotNumber: nextShot ? nextShot.shot_number : null,
+      prevShotNumber: prevShot ? prevShot.shot_number : null,
+      hasScript,
+      hasOnScreenText,
+    });
   }
 
   async function handleGenerateShotVideos() {
@@ -2726,24 +2795,40 @@ export default function StudioProjectPage() {
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1 text-xs text-slate-400">
-                      <span>เวลา:</span>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="1"
-                        value={shot.duration_sec}
-                        onChange={(e) =>
-                          updateShotField(
-                            activeBoardTab,
-                            idx,
-                            "duration_sec",
-                            parseFloat(e.target.value) || 3
-                          )
-                        }
-                        className="w-14 rounded border border-slate-700 bg-[#070b14] px-1.5 py-0.5 text-center text-xs text-white"
-                      />
-                      <span>วิ</span>
+                    <div className="flex items-center gap-2 text-xs text-slate-400">
+                      <div className="flex items-center gap-1">
+                        <span>เวลา:</span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="1"
+                          value={shot.duration_sec}
+                          onChange={(e) =>
+                            updateShotField(
+                              activeBoardTab,
+                              idx,
+                              "duration_sec",
+                              parseFloat(e.target.value) || 3
+                            )
+                          }
+                          className="w-14 rounded border border-slate-700 bg-[#070b14] px-1.5 py-0.5 text-center text-xs text-white"
+                        />
+                        <span>วิ</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRequestDeleteShot(shot, idx)}
+                        disabled={isPipelineBusy || deletingShotKey !== null}
+                        title={`ลบ Shot ${shot.shot_number}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-300 transition hover:bg-rose-500/20 hover:text-rose-200 disabled:opacity-40"
+                      >
+                        {deletingShotKey === uploadKey ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3 w-3" />
+                        )}
+                        ลบช็อต
+                      </button>
                     </div>
                   </div>
 
@@ -3935,6 +4020,127 @@ export default function StudioProjectPage() {
           setSettingsOpen(true);
         }}
       />
+
+      {deleteShotModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-[#0f172a] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-bold text-white">
+                  <Trash2 className="h-4 w-4 text-rose-400" />
+                  ยืนยันการลบ Shot {deleteShotModal.shot.shot_number} ({deleteShotModal.shot.shot_role})
+                </h3>
+                <p className="mt-1 text-xs text-slate-300">
+                  {deleteShotModal.nextShotNumber !== null
+                    ? `Shot นี้มี${
+                        deleteShotModal.hasOnScreenText && deleteShotModal.hasScript
+                          ? "ข้อความขึ้นจอและบทพากย์"
+                          : deleteShotModal.hasOnScreenText
+                          ? "ข้อความขึ้นจอ"
+                          : "บทพากย์"
+                      }อยู่ ต้องการย้ายไปแทรกใน Shot ถัดไป (Shot ${deleteShotModal.nextShotNumber}) ไหม?`
+                    : deleteShotModal.prevShotNumber !== null
+                    ? `Shot นี้เป็น Shot สุดท้าย และมี${
+                        deleteShotModal.hasOnScreenText && deleteShotModal.hasScript
+                          ? "ข้อความขึ้นจอและบทพากย์"
+                          : deleteShotModal.hasOnScreenText
+                          ? "ข้อความขึ้นจอ"
+                          : "บทพากย์"
+                      }อยู่ ต้องการย้ายไปต่อท้าย Shot ก่อนหน้า (Shot ${deleteShotModal.prevShotNumber}) ไหม?`
+                    : "Shot นี้มีข้อความขึ้นจอหรือบทพากย์อยู่ ต้องการลบใช่ไหม?"}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-slate-800 bg-[#070b14] p-3.5 text-xs">
+              {deleteShotModal.hasOnScreenText && (
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+                    ข้อความขึ้นจอ (on_screen_text_th)
+                  </div>
+                  <div className="mt-0.5 whitespace-pre-wrap font-semibold text-amber-200">
+                    {deleteShotModal.shot.on_screen_text_th}
+                  </div>
+                </div>
+              )}
+              {deleteShotModal.hasScript && (
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                    บทพากย์ภาษาไทย (thai_script_line)
+                  </div>
+                  <div className="mt-0.5 whitespace-pre-wrap text-slate-200">
+                    {deleteShotModal.shot.thai_script_line}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1">
+              {deleteShotModal.nextShotNumber !== null && (
+                <button
+                  type="button"
+                  disabled={deletingShotKey !== null}
+                  onClick={() =>
+                    executeDeleteShot(
+                      deleteShotModal.shotMode,
+                      deleteShotModal.shot.shot_number,
+                      "move_next"
+                    )
+                  }
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  {deletingShotKey ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  ย้ายไปแทรกใน Shot ถัดไป (Shot {deleteShotModal.nextShotNumber}) แล้วลบ Shot นี้
+                </button>
+              )}
+
+              {deleteShotModal.nextShotNumber === null &&
+                deleteShotModal.prevShotNumber !== null && (
+                  <button
+                    type="button"
+                    disabled={deletingShotKey !== null}
+                    onClick={() =>
+                      executeDeleteShot(
+                        deleteShotModal.shotMode,
+                        deleteShotModal.shot.shot_number,
+                        "move_prev"
+                      )
+                    }
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    {deletingShotKey ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    ย้ายไปต่อท้าย Shot ก่อนหน้า (Shot {deleteShotModal.prevShotNumber}) แล้วลบ Shot นี้
+                  </button>
+                )}
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={deletingShotKey !== null}
+                  onClick={() =>
+                    executeDeleteShot(
+                      deleteShotModal.shotMode,
+                      deleteShotModal.shot.shot_number,
+                      "discard"
+                    )
+                  }
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50"
+                >
+                  ลบเลย ไม่ต้องย้ายข้อความ
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingShotKey !== null}
+                  onClick={() => setDeleteShotModal(null)}
+                  className="inline-flex items-center justify-center rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -15,6 +15,7 @@ from backend.platforms.registry import get_adapter
 from backend.schemas import (
     ComfyUIStatusOut,
     CustomScriptGenerateRequest,
+    DeleteShotRequest,
     DraftCustomScriptRequest,
     ExportPackOut,
     FetchAffiliateLinksRequest,
@@ -983,6 +984,140 @@ async def trigger_generate_single_shot_video(
         "rendering",
         _work,
     )
+
+
+@router.post(
+    "/{project_id}/shots/{shot_mode}/{shot_number}/delete",
+    response_model=ProjectOut,
+)
+def delete_project_shot(
+    project_id: int,
+    shot_mode: str,
+    shot_number: int,
+    req: Optional[DeleteShotRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+):
+    """Delete a storyboard shot, optionally moving its script/on-screen text to the adjacent shot and renumbering remaining shots/assets."""
+    if shot_mode not in ("3shot", "multishot"):
+        raise HTTPException(status_code=400, detail="shot_mode must be '3shot' or 'multishot'")
+
+    move_mode = req.move_mode if req else "discard"
+    if move_mode not in ("discard", "move_next", "move_prev"):
+        raise HTTPException(status_code=400, detail="move_mode must be 'discard', 'move_next', or 'move_prev'")
+
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    raw_board = (
+        project.storyboard_3shot_json
+        if shot_mode == "3shot"
+        else project.storyboard_multishot_json
+    )
+    shots: list[dict] = json.loads(raw_board or "[]") if raw_board else []
+    if not shots:
+        raise HTTPException(status_code=400, detail=f"ยังไม่มี Storyboard แบบ {shot_mode}")
+
+    target_idx: Optional[int] = None
+    for idx, s in enumerate(shots):
+        num = int(s.get("shot_number") or (idx + 1))
+        if num == shot_number:
+            target_idx = idx
+            break
+
+    if target_idx is None:
+        raise HTTPException(status_code=404, detail=f"ไม่พบ Shot {shot_number} ในโหมด {shot_mode}")
+
+    removed_shot = shots[target_idx]
+    removed_script = str(removed_shot.get("thai_script_line") or "").strip()
+    removed_text = str(removed_shot.get("on_screen_text_th") or "").strip()
+
+    def _merge_lines(first: str, second: str, sep: str) -> str:
+        parts = [p.strip() for p in (first, second) if p and p.strip()]
+        return sep.join(parts)
+
+    if move_mode == "move_next" and target_idx + 1 < len(shots):
+        nxt = shots[target_idx + 1]
+        if removed_script:
+            nxt["thai_script_line"] = _merge_lines(
+                removed_script, str(nxt.get("thai_script_line") or ""), " "
+            )
+        if removed_text:
+            nxt["on_screen_text_th"] = _merge_lines(
+                removed_text, str(nxt.get("on_screen_text_th") or ""), "\n"
+            )
+    elif move_mode == "move_prev" and target_idx - 1 >= 0:
+        prv = shots[target_idx - 1]
+        if removed_script:
+            prv["thai_script_line"] = _merge_lines(
+                str(prv.get("thai_script_line") or ""), removed_script, " "
+            )
+        if removed_text:
+            prv["on_screen_text_th"] = _merge_lines(
+                str(prv.get("on_screen_text_th") or ""), removed_text, "\n"
+            )
+
+    old_nums = [int(s.get("shot_number") or (i + 1)) for i, s in enumerate(shots)]
+    shots.pop(target_idx)
+    old_nums.pop(target_idx)
+
+    old_to_new: dict[int, int] = {}
+    for new_num, (old_num, s) in enumerate(zip(old_nums, shots), start=1):
+        s["shot_number"] = new_num
+        old_to_new[old_num] = new_num
+
+    serialized = json.dumps(shots, ensure_ascii=False)
+    if shot_mode == "3shot":
+        project.storyboard_3shot_json = serialized
+    else:
+        project.storyboard_multishot_json = serialized
+
+    # Sync generated_keyframe & shot_video assets for deleted / shifted shot numbers
+    shot_assets = (
+        db.query(ProductAsset)
+        .filter(
+            ProductAsset.project_id == project.id,
+            ProductAsset.shot_mode == shot_mode,
+            ProductAsset.source_type.in_(["generated_keyframe", "shot_video"]),
+        )
+        .all()
+    )
+
+    temp_renames: list[tuple[ProductAsset, Path, int]] = []
+    for asset in shot_assets:
+        old_num = int(asset.shot_number or 0)
+        if old_num == shot_number:
+            if asset.source_type == "shot_video" and asset.local_path:
+                p = Path(asset.local_path)
+                if p.exists():
+                    try:
+                        p.unlink()
+                    except Exception:
+                        pass
+            db.delete(asset)
+        elif old_num in old_to_new:
+            new_num = old_to_new[old_num]
+            if new_num != old_num:
+                asset.shot_number = new_num
+                if asset.source_type == "shot_video" and asset.local_path:
+                    p = Path(asset.local_path)
+                    if p.exists():
+                        tmp_path = p.with_name(f".tmp_renum_{asset.id}_{p.name}")
+                        p.rename(tmp_path)
+                        temp_renames.append((asset, tmp_path, new_num))
+
+    for asset, tmp_path, new_num in temp_renames:
+        ext = tmp_path.suffix.lower() or ".mp4"
+        final_name = f"shot_{new_num:02d}{ext}"
+        final_path = tmp_path.with_name(final_name)
+        tmp_path.rename(final_path)
+        asset.local_path = str(final_path)
+        asset.public_url = f"/storage/projects/project_{project.id}/02_videos_{shot_mode}/{final_name}"
+        asset.angle_type = f"{shot_mode} Video Shot {new_num}"
+
+    db.commit()
+    db.refresh(project)
+    return project_to_out(project)
 
 
 @router.post("/{project_id}/prepare-tts-script", response_model=PrepareTTSScriptOut)

@@ -276,6 +276,10 @@ class RegenerateShotRequest(BaseModel):
     qa_feedback: Optional[str] = None
 
 
+class DeleteShotRequest(BaseModel):
+    move_mode: str = "discard"  # "discard" | "move_next" | "move_prev"
+
+
 class TTSSentenceItem(BaseModel):
     text: str
     pause_sec: float = 0.3

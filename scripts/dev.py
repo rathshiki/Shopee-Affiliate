@@ -48,7 +48,13 @@ def main():
         print("\n[Affiliate Video Studio] Shutting down services...")
         for p in procs:
             if p.poll() is None:
-                p.terminate()
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                        capture_output=True,
+                    )
+                else:
+                    p.terminate()
         sys.exit(0)
 
     signal.signal(signal.SIGINT, shutdown)

@@ -391,6 +391,21 @@ export async function regenerateShot(
   );
 }
 
+export async function deleteProjectShot(
+  projectId: number,
+  shotMode: "3shot" | "multishot",
+  shotNumber: number,
+  moveMode: "discard" | "move_next" | "move_prev" = "discard"
+): Promise<Project> {
+  return apiFetch<Project>(
+    `/api/projects/${projectId}/shots/${shotMode}/${shotNumber}/delete`,
+    {
+      method: "POST",
+      body: JSON.stringify({ move_mode: moveMode }),
+    }
+  );
+}
+
 export async function listVideoTiers(): Promise<VideoBudgetTier[]> {
   return apiFetch<VideoBudgetTier[]>("/api/projects/video-tiers");
 }
