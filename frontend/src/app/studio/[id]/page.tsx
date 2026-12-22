@@ -1163,7 +1163,7 @@ export default function StudioProjectPage() {
       setVideoBust(Date.now());
       await loadProject();
       setToast(
-        `Render คลิป ${activeBoardTab} 9:16 สำเร็จ! (${res.duration_sec} วิ • ${(
+        `Render คลิป ${res.filename || activeBoardTab} สำเร็จ! (${res.duration_sec} วิ • ${(
           res.file_size_bytes /
           (1024 * 1024)
         ).toFixed(2)} MB)`
@@ -2888,7 +2888,7 @@ export default function StudioProjectPage() {
               ยังไม่มี Storyboard — กลับไปขั้นที่ 2 แล้วกด <strong>&ldquo;รันวิจัย + เขียนบท &amp; แตกฉากอัตโนมัติ&rdquo;</strong> หรือใช้ <strong>พิมพ์บทเอง</strong>
             </div>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid items-start gap-4 md:grid-cols-2">
               {activeShots.map((shot, idx) => {
                 const shotAsset = project.assets.find(
                   (a) =>
@@ -2917,7 +2917,7 @@ export default function StudioProjectPage() {
                 return (
                 <div
                   key={`${activeBoardTab}-${shot.shot_number}-${idx}`}
-                  className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-800 bg-[#0b1120] p-4"
+                  className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-[#0b1120] p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -3688,15 +3688,44 @@ export default function StudioProjectPage() {
 
             {/* Phase 4: Auto Video Assembler (BGM + Switches + FFmpeg Render + 9:16 Player) */}
         {(() => {
-          const finalAsset = project.assets.find(
-            (a) => a.source_type === "final_video" && a.shot_mode === activeBoardTab
+          const platformTag = (headlineStyle.margin_r ?? 70) > 100 ? "Shopee" : "FB IG Tiktok";
+          const rawProductName = project.product?.title || project.name || `project_${project.id}`;
+          const sanitizedProductLabel =
+            rawProductName
+              .replace(/[\\/:*?"<>|%#?&]+/g, "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .replace(/^[._\s]+|[._\s]+$/g, "")
+              .slice(0, 50)
+              .replace(/^[._\s]+|[._\s]+$/g, "") || "product";
+          const expectedFilename = `${sanitizedProductLabel} - ${platformTag} - ${activeBoardTab}_9x16.mp4`;
+
+          const finalAssets = [...project.assets]
+            .filter((a) => a.source_type === "final_video" && a.shot_mode === activeBoardTab)
+            .reverse();
+          const matchingPlacementAsset = finalAssets.find((a) =>
+            (a.angle_type || "").includes(`(${platformTag})`)
           );
-          const finalVideoUrl =
-            renderResult && renderResult.shot_mode === activeBoardTab
-              ? resolveMediaUrl(renderResult.public_url)
-              : finalAsset
-              ? resolveMediaUrl(finalAsset.public_url)
-              : null;
+          const activeFinalAsset = matchingPlacementAsset || finalAssets[0] || null;
+          const useRenderResult =
+            renderResult &&
+            renderResult.shot_mode === activeBoardTab &&
+            (!matchingPlacementAsset || renderResult.platform_tag === platformTag);
+
+          const finalVideoUrl = useRenderResult
+            ? resolveMediaUrl(renderResult.public_url)
+            : activeFinalAsset
+            ? resolveMediaUrl(activeFinalAsset.public_url)
+            : null;
+          const finalDownloadUrl = useRenderResult
+            ? `${API_BASE}${renderResult.download_url}`
+            : activeFinalAsset
+            ? `${API_BASE}/api/projects/${project.id}/download-video/${activeBoardTab}?asset_id=${activeFinalAsset.id}`
+            : `${API_BASE}/api/projects/${project.id}/download-video/${activeBoardTab}`;
+          const activeFilename =
+            (useRenderResult && renderResult.filename) ||
+            (activeFinalAsset?.public_url?.split("/").pop() ?? null) ||
+            (activeFinalAsset?.local_path?.split(/[/\\]/).pop() ?? null);
 
           // Resolve Shot 1 background media for Live Typography Preview
           const firstShotNum = activeShots[0]?.shot_number ?? 1;
@@ -3922,10 +3951,14 @@ export default function StudioProjectPage() {
                     ) : (
                       <>
                         <Scissors className="h-5 w-5" />
-                        ตัดต่อและรวมคลิปเป็นไฟล์เดียว (Render 9:16 MP4)
+                        ตัดต่อและรวมคลิปเป็นไฟล์เดียว (Render 9:16 MP4 • {platformTag})
                       </>
                     )}
                   </button>
+                  <p className="text-[11px] text-slate-400">
+                    ชื่อไฟล์ที่จะได้:{" "}
+                    <span className="font-mono text-slate-200">{expectedFilename}</span>
+                  </p>
                 </div>
 
                 {/* Final 9:16 Video Player & Download */}
@@ -3941,13 +3974,44 @@ export default function StudioProjectPage() {
                           className="h-full w-full object-cover"
                         />
                       </div>
+                      {activeFilename && (
+                        <p className="w-full break-all text-center font-mono text-[10px] text-slate-300">
+                          {activeFilename}
+                        </p>
+                      )}
                       <a
-                        href={`${API_BASE}/api/projects/${project.id}/download-video/${activeBoardTab}`}
+                        href={finalDownloadUrl}
                         className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500"
                       >
                         <Download className="h-4 w-4" />
                         ดาวน์โหลดคลิปพร้อมโพสต์ (.mp4)
                       </a>
+                      {finalAssets.length > 1 && (
+                        <div className="flex w-full flex-wrap items-center justify-center gap-1.5 pt-1">
+                          {finalAssets.map((fa) => {
+                            const fName =
+                              fa.public_url?.split("/").pop() ||
+                              fa.local_path?.split(/[/\\]/).pop() ||
+                              `video_${fa.id}.mp4`;
+                            const isShopee = fName.includes("Shopee");
+                            return (
+                              <a
+                                key={fa.id}
+                                href={`${API_BASE}/api/projects/${project.id}/download-video/${activeBoardTab}?asset_id=${fa.id}`}
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-medium transition ${
+                                  isShopee
+                                    ? "border-orange-500/40 bg-orange-500/10 text-orange-200 hover:bg-orange-500/20"
+                                    : "border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+                                }`}
+                                title={fName}
+                              >
+                                <Download className="h-3 w-3" />
+                                {isShopee ? "Shopee (.mp4)" : "FB IG Tiktok (.mp4)"}
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
                     </>
                   ) : (
                     <div className="py-16 text-center text-xs text-slate-500 space-y-1">

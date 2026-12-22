@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from backend.config import settings
+from backend.config import resolve_asset_path, settings
 from backend.database import get_db
 from backend.models import ExtensionJob, Product, ProductAsset, Project
 from backend.platforms.registry import get_adapter
@@ -887,7 +887,7 @@ async def trigger_generate_keyframes(
     req: GenerateKeyframesRequest,
     db: Session = Depends(get_db),
 ):
-    project = db.query(Project).filter(Project.id == project_id).first()
+    project = dB.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
@@ -1368,25 +1368,50 @@ async def trigger_render_video(
 
 
 @router.get("/{project_id}/download-video/{shot_mode}")
-def download_rendered_video(project_id: int, shot_mode: str, db: Session = Depends(get_db)):
+def download_rendered_video(
+    project_id: int,
+    shot_mode: str,
+    asset_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
     if shot_mode not in ("3shot", "multishot"):
         raise HTTPException(status_code=400, detail="shot_mode must be '3shot' or 'multishot'")
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    video_path = (
-        settings.storage_path
-        / "projects"
-        / f"project_{project.id}"
-        / "05_final_video"
-        / f"final_{shot_mode}_9x16.mp4"
+    video_path: Optional[Path] = None
+    query = db.query(ProductAsset).filter(
+        ProductAsset.project_id == project.id,
+        ProductAsset.source_type == "final_video",
+        ProductAsset.shot_mode == shot_mode,
     )
-    if not video_path.exists():
+    if asset_id is not None:
+        asset = query.filter(ProductAsset.id == asset_id).first()
+        if asset:
+            video_path = resolve_asset_path(asset.local_path, asset.public_url)
+
+    if not video_path or not video_path.exists():
+        latest_asset = query.order_by(ProductAsset.id.desc()).first()
+        if latest_asset:
+            video_path = resolve_asset_path(latest_asset.local_path, latest_asset.public_url)
+
+    if not video_path or not video_path.exists():
+        legacy_path = (
+            settings.storage_path
+            / "projects"
+            / f"project_{project.id}"
+            / "05_final_video"
+            / f"final_{shot_mode}_9x16.mp4"
+        )
+        if legacy_path.exists():
+            video_path = legacy_path
+
+    if not video_path or not video_path.exists():
         raise HTTPException(status_code=404, detail="ยังไม่ได้ Render วิดีโอสำหรับแผนนี้")
 
     return FileResponse(
         path=str(video_path),
         media_type="video/mp4",
-        filename=f"project_{project.id}_{shot_mode}_9x16.mp4",
+        filename=video_path.name,
     )

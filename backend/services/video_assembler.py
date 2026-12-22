@@ -14,6 +14,41 @@ from backend.config import ROOT_DIR, resolve_asset_path, settings
 from backend.models import ProductAsset, Project
 
 
+def resolve_headline_platform_tag(headline_style: Optional[dict[str, Any]]) -> str:
+    """Map headline horizontal margin preset to target platform label for output filenames."""
+    margin_r = 70
+    if headline_style and headline_style.get("margin_r") is not None:
+        try:
+            margin_r = int(headline_style.get("margin_r"))
+        except (TypeError, ValueError):
+            margin_r = 70
+    return "Shopee" if margin_r > 100 else "FB IG Tiktok"
+
+
+def sanitize_video_product_name(name: str, max_len: int = 50) -> str:
+    """Sanitize product name for safe cross-platform filenames and unencoded storage URLs."""
+    cleaned = re.sub(r'[\\/:*?"<>|%#?&]+', "", name or "product")
+    cleaned = re.sub(r"\s+", " ", cleaned.strip())
+    cleaned = cleaned.strip("._ ") or "product"
+    return cleaned[:max_len].strip("._ ") or "product"
+
+
+def build_final_video_filename(
+    project: Project,
+    shot_mode: str,
+    headline_style: Optional[dict[str, Any]],
+) -> tuple[str, str]:
+    """Build `<product_name> - <FB IG Tiktok|Shopee> - <shot_mode>_9x16.mp4` and return (filename, platform_tag)."""
+    raw_name = (
+        project.product.title
+        if project.product and project.product.title
+        else project.name
+    ) or f"project_{project.id}"
+    product_label = sanitize_video_product_name(raw_name, max_len=50)
+    platform_tag = resolve_headline_platform_tag(headline_style)
+    return f"{product_label} - {platform_tag} - {shot_mode}_9x16.mp4", platform_tag
+
+
 def get_ffmpeg_exe() -> str:
     try:
         exe = imageio_ffmpeg.get_ffmpeg_exe()
@@ -597,7 +632,7 @@ async def render_project_video(
                 bgm_path = legacy
 
     out_dir = proj_dir / "05_final_video"
-    out_filename = f"final_{shot_mode}_9x16.mp4"
+    out_filename, platform_tag = build_final_video_filename(project, shot_mode, headline_style)
     out_path = out_dir / out_filename
 
     print(
@@ -629,8 +664,9 @@ async def render_project_video(
     )
 
     public_url = f"/storage/projects/project_{project.id}/05_final_video/{out_filename}"
+    angle_label = f"Final {shot_mode} ({platform_tag}) 9:16 MP4"
 
-    # Save/update final_video asset record
+    # Replace existing asset for the same shot_mode + platform_tag (keep other placement variant intact)
     old_finals = (
         db.query(ProductAsset)
         .filter(
@@ -641,7 +677,12 @@ async def render_project_video(
         .all()
     )
     for old in old_finals:
-        db.delete(old)
+        old_name = Path(old.local_path or "").name
+        if (
+            old.angle_type in (angle_label, f"Final {shot_mode} 9:16 MP4")
+            or old_name == out_filename
+        ):
+            db.delete(old)
 
     final_asset = ProductAsset(
         product_id=project.product_id,
@@ -649,7 +690,7 @@ async def render_project_video(
         source_type="final_video",
         local_path=str(out_path),
         public_url=public_url,
-        angle_type=f"Final {shot_mode} 9:16 MP4",
+        angle_type=angle_label,
         clarity_score=10.0,
         is_hero=False,
         is_pinned=True,
@@ -670,9 +711,11 @@ async def render_project_video(
 
     return {
         "shot_mode": shot_mode,
+        "filename": out_filename,
+        "platform_tag": platform_tag,
         "local_path": str(out_path),
         "public_url": public_url,
-        "download_url": f"/api/projects/{project.id}/download-video/{shot_mode}",
+        "download_url": f"/api/projects/{project.id}/download-video/{shot_mode}?asset_id={final_asset.id}",
         "duration_sec": stats["duration_sec"],
         "file_size_bytes": stats["file_size_bytes"],
     }

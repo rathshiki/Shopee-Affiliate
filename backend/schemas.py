@@ -370,6 +370,8 @@ class RenderVideoRequest(BaseModel):
 
 class RenderVideoOut(BaseModel):
     shot_mode: str
+    filename: Optional[str] = None
+    platform_tag: Optional[str] = None
     local_path: str
     public_url: str
     download_url: str

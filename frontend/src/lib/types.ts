@@ -193,6 +193,8 @@ export interface BgmItem {
 
 export interface RenderVideoResult {
   shot_mode: string;
+  filename?: string | null;
+  platform_tag?: string | null;
   local_path: string;
   public_url: string;
   download_url: string;
