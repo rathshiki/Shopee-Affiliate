@@ -29,15 +29,65 @@
     };
   }
 
-  function upgradeShopeeImage(url) {
+  const NON_PRODUCT_IMG_RE =
+    /(?:bank|ธนาคาร|kbank|kasikorn|scb|bbl|bangkok[_-]?bank|krungsri|krungthai|ktb|ttb|tmb|thanachart|uob|citi|gsb|baac|aeon|firstchoice|ktc|visa|mastercard|jcb|amex|unionpay|promptpay|spaylater|shopeepay|truemoney|payment|installment|ผ่อน|ชำระ|logistics|shipping|courier|flash|kerry|spx|jnt|ninjavan|dhl|thailandpost|guarantee|verified|mall[_-]?badge|preferred|footer|favicon|sprite|flag|avatar)/i;
+
+  function isLikelyNonProductImage(url, imgEl) {
+    const cleaned = (url || "").trim().toLowerCase();
+    if (!cleaned) return true;
+    // Shopee static UI/payment/bank assets live under deo.shopeemobile.com / pcmall-live-sg / /assets/
+    if (
+      cleaned.includes("deo.shopeemobile.com") ||
+      cleaned.includes("pcmall-live-sg") ||
+      cleaned.includes("/assets/") ||
+      cleaned.endsWith(".gif")
+    ) {
+      return true;
+    }
+    if (NON_PRODUCT_IMG_RE.test(cleaned)) return true;
+
+    if (imgEl) {
+      const attrs = [
+        imgEl.getAttribute("alt") || "",
+        imgEl.getAttribute("title") || "",
+        imgEl.className || "",
+      ].join(" ");
+      if (NON_PRODUCT_IMG_RE.test(attrs)) return true;
+
+      if (
+        imgEl.closest(
+          'footer, header, nav, [class*="footer"], [class*="payment"], [class*="bank"], [class*="installment"], [class*="spaylater"], [class*="logistics"], [class*="shipping"], [class*="voucher"], [class*="coupon"], [class*="guarantee"], [class*="rating"], [class*="review"], [class*="recommend"], [class*="seller"], [class*="shop-page"]'
+        )
+      ) {
+        return true;
+      }
+
+      if (imgEl.complete && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+        if (imgEl.naturalWidth < 160 || imgEl.naturalHeight < 160) return true;
+        const natRatio = imgEl.naturalWidth / imgEl.naturalHeight;
+        if (natRatio > 2.4 || natRatio < 0.4) return true;
+      }
+
+      const rect = imgEl.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        if (rect.width < 48 || rect.height < 48) return true;
+        const rectRatio = rect.width / rect.height;
+        if (rectRatio > 2.4 || rectRatio < 0.4) return true;
+      }
+    }
+    return false;
+  }
+
+  function upgradeShopeeImage(url, imgEl) {
     if (!url || typeof url !== "string") return null;
     let cleaned = url.trim();
     if (!cleaned) return null;
     if (cleaned.startsWith("//")) cleaned = "https:" + cleaned;
-    // Ignore tiny icons, SVGs, avatars, or Shopee badge overlays
-    if (cleaned.startsWith("data:") || cleaned.endsWith(".svg")) return null;
+    // Ignore tiny icons, SVGs, avatars, bank logos, or Shopee badge overlays
+    if (cleaned.startsWith("data:") || cleaned.toLowerCase().includes(".svg")) return null;
     if (!cleaned.includes("susercontent") && !cleaned.includes("shopee")) return null;
     cleaned = cleaned.replace(/_tn(\.[a-zA-Z0-9]+)?$/, "$1");
+    if (isLikelyNonProductImage(cleaned, imgEl)) return null;
     return cleaned;
   }
 
@@ -110,26 +160,33 @@
       if (pm) price = parseFloat(pm[1]);
     }
 
-    // Gallery images (collect from product gallery carousel + JSON-LD)
+    // Gallery images (collect strictly from product gallery carousel + JSON-LD; exclude footer/payment/bank badges)
     const gallerySet = new Set();
-    const galleryImgs = document.querySelectorAll(
-      '[class*="product-briefing"] img, [class*="airUhU"] img, [class*="j7HL5Q"] img, [class*="flex-column"] img, [class*="carousel"] img, picture img'
+    let galleryImgs = document.querySelectorAll(
+      '[class*="product-briefing"] [class*="airUhU"] img, [class*="product-briefing"] [class*="j7HL5Q"] img, [class*="product-briefing"] [class*="carousel"] img, [class*="product-briefing"] [class*="slick"] img, [class*="product-briefing"] [class*="gallery"] img, [class*="product-briefing"] picture img, [data-testid*="gallery"] img, [data-sqe*="gallery"] img'
     );
+    if (!galleryImgs.length) {
+      galleryImgs = document.querySelectorAll('[class*="product-briefing"] img, [class*="carousel"] img');
+    }
     galleryImgs.forEach((img) => {
-      const rect = img.getBoundingClientRect();
-      // Skip tiny badge/icon images (< 40px) unless hidden thumbnail
-      if (rect.width > 0 && rect.width < 36 && rect.height > 0 && rect.height < 36) return;
       const src = img.getAttribute("src") || img.getAttribute("data-src");
-      const upgraded = upgradeShopeeImage(src);
+      const upgraded = upgradeShopeeImage(src, img);
       if (upgraded) gallerySet.add(upgraded);
     });
 
     // Also scan CSS background-image URLs in Shopee product thumbnail strips
     document.querySelectorAll('[class*="product-briefing"] [style*="background-image"]').forEach((el) => {
+      if (
+        el.closest(
+          'footer, [class*="payment"], [class*="bank"], [class*="installment"], [class*="logistics"], [class*="voucher"], [class*="badge"]'
+        )
+      ) {
+        return;
+      }
       const bg = el.style.backgroundImage || "";
       const match = bg.match(/url\(["']?(.*?)["']?\)/);
       if (match && match[1]) {
-        const upgraded = upgradeShopeeImage(match[1]);
+        const upgraded = upgradeShopeeImage(match[1], el.querySelector("img"));
         if (upgraded) gallerySet.add(upgraded);
       }
     });

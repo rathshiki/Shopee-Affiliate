@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import resolve_asset_path, settings
 from backend.models import ProductAsset, Project
+from backend.services.storage_paths import get_project_folder_info
 from backend.services.comfyui_service import generate_video_via_comfyui
 from backend.services.gemini_client import (
     InsufficientCreditsOrQuotaError,
@@ -410,7 +411,8 @@ async def generate_single_shot_video(
             duration_sec=dur_sec,
         )
 
-    vid_dir = settings.storage_path / "projects" / f"project_{project.id}" / f"02_videos_{shot_mode}"
+    proj_folder_name, proj_dir = get_project_folder_info(project, db=db)
+    vid_dir = proj_dir / f"02_videos_{shot_mode}"
     vid_dir.mkdir(parents=True, exist_ok=True)
     filename = f"shot_{shot_number:02d}.mp4"
     dest = vid_dir / filename
@@ -441,7 +443,7 @@ async def generate_single_shot_video(
         source_type="shot_video",
         source_url=model_id,
         local_path=str(dest),
-        public_url=f"/storage/projects/project_{project.id}/02_videos_{shot_mode}/{filename}",
+        public_url=f"/storage/projects/{proj_folder_name}/02_videos_{shot_mode}/{filename}",
         angle_type=f"{shot_mode} AI Video Shot {shot_number}",
         clarity_score=10.0,
         is_hero=False,

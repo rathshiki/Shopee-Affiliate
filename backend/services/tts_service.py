@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.models import Project
+from backend.services.storage_paths import get_project_folder_info
 from backend.services.gemini_client import (
     InsufficientCreditsOrQuotaError,
     classify_gemini_error,
@@ -805,7 +806,7 @@ async def generate_project_tts_and_srt(
 
     full_script_text = "\n".join(s["text"] for s in sentence_list)
 
-    proj_dir = settings.storage_path / "projects" / f"project_{project.id}"
+    proj_folder_name, proj_dir = get_project_folder_info(project, db=db)
     proj_dir.mkdir(parents=True, exist_ok=True)
     mp3_path = proj_dir / "voiceover_th.mp3"
     srt_path = proj_dir / "subtitles_th.srt"
@@ -887,7 +888,7 @@ async def generate_project_tts_and_srt(
     srt_text = _build_srt_from_word_events(global_events, fallback_text=full_script_text)
     save_srt_utf8_bom(srt_path, srt_text)
 
-    project.audio_path = f"/storage/projects/project_{project.id}/voiceover_th.mp3"
+    project.audio_path = f"/storage/projects/{proj_folder_name}/voiceover_th.mp3"
     project.srt_content = srt_text
     db.commit()
     db.refresh(project)

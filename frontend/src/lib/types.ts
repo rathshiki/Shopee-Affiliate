@@ -256,3 +256,12 @@ export interface SuggestSceneBackgroundResult {
   presets: string[];
   project: Project | null;
 }
+
+export interface OpenFolderResult {
+  ok: boolean;
+  opened: boolean;
+  folder_name: string;
+  folder_path: string;
+  is_google_drive: boolean;
+  message: string;
+}

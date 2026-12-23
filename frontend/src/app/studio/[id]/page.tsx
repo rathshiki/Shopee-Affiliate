@@ -69,6 +69,7 @@ import {
   listFonts,
   listTtsVoices,
   listVideoTiers,
+  openProjectImagesFolder,
   prepareTtsScript,
   regenerateShot,
   renderProjectVideo,
@@ -154,6 +155,8 @@ export default function StudioProjectPage() {
   const [sceneBgReason, setSceneBgReason] = useState<string | null>(null);
   const [scenePresets, setScenePresets] = useState<string[]>(SCENE_BACKGROUND_CHIPS);
   const [suggestingSceneBg, setSuggestingSceneBg] = useState(false);
+  const [openingImagesFolder, setOpeningImagesFolder] = useState(false);
+  const [imagesFolderPath, setImagesFolderPath] = useState<string | null>(null);
   const [customScript, setCustomScript] = useState("");
   const [draftScriptStyle, setDraftScriptStyle] = useState(
     "รีวิวป้ายยาแบบเพื่อนเล่า (เป็นกันเอง)"
@@ -501,6 +504,22 @@ export default function StudioProjectPage() {
       setErrorMsg(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleOpenImagesFolder() {
+    if (!project) return;
+    setOpeningImagesFolder(true);
+    setErrorMsg(null);
+    try {
+      const res = await openProjectImagesFolder(project.id);
+      setImagesFolderPath(res.folder_path);
+      setToast(res.message || `เปิดโฟลเดอร์ ${res.folder_name} แล้ว`);
+      await loadProject();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "เปิดโฟลเดอร์ไม่สำเร็จ");
+    } finally {
+      setOpeningImagesFolder(false);
     }
   }
 
@@ -1943,7 +1962,21 @@ export default function StudioProjectPage() {
                   </p>
                 </div>
 
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenImagesFolder()}
+                    disabled={openingImagesFolder}
+                    title={imagesFolderPath || "เปิดโฟลเดอร์เก็บรูปสินค้าบน Google Drive"}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50"
+                  >
+                    {openingImagesFolder ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FolderOutput className="h-3.5 w-3.5" />
+                    )}
+                    {openingImagesFolder ? "กำลังเปิดโฟลเดอร์..." : "เปิดโฟลเดอร์รูป (Google Drive)"}
+                  </button>
                   <input
                     ref={fileInputRef}
                     type="file"

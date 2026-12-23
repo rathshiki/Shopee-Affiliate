@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import resolve_asset_path, settings
 from backend.models import ProductAsset, Project
+from backend.services.storage_paths import get_project_folder_info
 from backend.services.tts_service import save_srt_utf8_bom
 
 
@@ -229,7 +230,8 @@ def export_project_pack(db: Session, project: Project) -> dict[str, Any]:
         exported_files.append(f"05_final_video/{src.name}")
 
     # 3. Copy Audio (.mp3) and Subtitles (.srt with UTF-8 BOM)
-    proj_audio_src = settings.storage_path / "projects" / f"project_{project.id}" / "voiceover_th.mp3"
+    _, proj_dir = get_project_folder_info(project, db=db)
+    proj_audio_src = proj_dir / "voiceover_th.mp3"
     if proj_audio_src.exists():
         shutil.copy2(proj_audio_src, audio_dir / "voiceover_th.mp3")
         exported_files.append("03_audio_sub/voiceover_th.mp3")
@@ -238,7 +240,7 @@ def export_project_pack(db: Session, project: Project) -> dict[str, Any]:
         save_srt_utf8_bom(audio_dir / "subtitles_th.srt", project.srt_content)
         exported_files.append("03_audio_sub/subtitles_th.srt")
     else:
-        proj_srt_src = settings.storage_path / "projects" / f"project_{project.id}" / "subtitles_th.srt"
+        proj_srt_src = proj_dir / "subtitles_th.srt"
         if proj_srt_src.exists():
             shutil.copy2(proj_srt_src, audio_dir / "subtitles_th.srt")
             exported_files.append("03_audio_sub/subtitles_th.srt")

@@ -20,6 +20,7 @@ from backend.services.gemini_client import (
 )
 from backend.services.gemini_research import _load_asset_jpeg_bytes
 from backend.services.serializers import asset_to_out, project_to_out
+from backend.services.storage_paths import get_product_folder_info
 
 
 def build_global_visual_bible(project: Project) -> str:
@@ -293,12 +294,8 @@ STRICT PRESERVATION & 9:16 SAFE ZONE RULES:
 
     png_bytes = _ensure_9_16_png(raw_img_bytes)
 
-    folder_name = (
-        f"{project.product.platform}_{project.product.item_id}"
-        if project.product
-        else f"project_{project.id}"
-    )
-    kf_dir = settings.storage_path / "products" / folder_name / f"keyframes_{shot_mode}"
+    folder_name, product_dir = get_product_folder_info(project=project, db=db)
+    kf_dir = product_dir / f"keyframes_{shot_mode}"
     kf_dir.mkdir(parents=True, exist_ok=True)
     filename = f"shot_{shot_number:02d}_{uuid.uuid4().hex[:8]}.png"
     dest = kf_dir / filename

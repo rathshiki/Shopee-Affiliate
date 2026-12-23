@@ -377,3 +377,12 @@ class RenderVideoOut(BaseModel):
     download_url: str
     duration_sec: float
     file_size_bytes: int
+
+
+class OpenFolderOut(BaseModel):
+    ok: bool = True
+    opened: bool = False
+    folder_name: str
+    folder_path: str
+    is_google_drive: bool = False
+    message: str = ""

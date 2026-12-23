@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import ROOT_DIR, resolve_asset_path, settings
 from backend.models import ProductAsset, Project
+from backend.services.storage_paths import get_project_folder_info
 
 
 def resolve_headline_platform_tag(headline_style: Optional[dict[str, Any]]) -> str:
@@ -618,7 +619,7 @@ async def render_project_video(
         if a.is_hero or hero_fallback is None:
             hero_fallback = p
 
-    proj_dir = settings.storage_path / "projects" / f"project_{project.id}"
+    proj_folder_name, proj_dir = get_project_folder_info(project, db=db)
     vo_path = proj_dir / "voiceover_th.mp3"
     bgm_path: Optional[Path] = None
     if bgm_filename:
@@ -663,7 +664,7 @@ async def render_project_video(
         subtitle_style,
     )
 
-    public_url = f"/storage/projects/project_{project.id}/05_final_video/{out_filename}"
+    public_url = f"/storage/projects/{proj_folder_name}/05_final_video/{out_filename}"
     angle_label = f"Final {shot_mode} ({platform_tag}) 9:16 MP4"
 
     # Replace existing asset for the same shot_mode + platform_tag (keep other placement variant intact)

@@ -6,6 +6,7 @@ import type {
   ExtensionJob,
   ExtensionStatus,
   FontItem,
+  OpenFolderResult,
   PrepareTTSScriptResult,
   Product,
   ProductAsset,
@@ -584,5 +585,11 @@ export async function renderProjectVideo(
   return apiFetch<RenderVideoResult>(`/api/projects/${projectId}/render-video`, {
     method: "POST",
     body: JSON.stringify(body),
+  });
+}
+
+export async function openProjectImagesFolder(projectId: number): Promise<OpenFolderResult> {
+  return apiFetch<OpenFolderResult>(`/api/projects/${projectId}/open-images-folder`, {
+    method: "POST",
   });
 }

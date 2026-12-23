@@ -52,8 +52,27 @@ class ShopeeAdapter(PlatformAdapter):
 
         return None, None
 
-    @staticmethod
-    def upgrade_image_url(url: Optional[str]) -> Optional[str]:
+    _NON_PRODUCT_IMG_RE = re.compile(
+        r"(?:bank|kbank|kasikorn|scb|bbl|bangkok[_-]?bank|krungsri|krungthai|ktb|ttb|tmb|"
+        r"thanachart|uob|citi|gsb|baac|aeon|firstchoice|ktc|visa|mastercard|jcb|amex|"
+        r"unionpay|promptpay|spaylater|shopeepay|truemoney|payment|installment|"
+        r"logistics|shipping|courier|flash|kerry|spx|jnt|ninjavan|dhl|thailandpost|"
+        r"guarantee|verified|mall[_-]?badge|preferred|footer|favicon|sprite|flag|avatar|"
+        r"deo\.shopeemobile\.com|pcmall-live-sg|/assets/)",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def is_likely_non_product_image(cls, url: Optional[str]) -> bool:
+        if not url or not isinstance(url, str):
+            return True
+        low = url.strip().lower()
+        if not low or low.startswith("data:") or ".svg" in low or low.endswith(".gif"):
+            return True
+        return bool(cls._NON_PRODUCT_IMG_RE.search(low))
+
+    @classmethod
+    def upgrade_image_url(cls, url: Optional[str]) -> Optional[str]:
         if not url or not isinstance(url, str):
             return None
         cleaned = url.strip()
@@ -66,6 +85,8 @@ class ShopeeAdapter(PlatformAdapter):
             cleaned = f"https://down-th.img.susercontent.com/file/{cleaned}"
         # Strip _tn suffix from Shopee CDN image URLs to obtain full resolution
         cleaned = re.sub(r"_tn(\.[a-zA-Z0-9]+)?$", r"\1", cleaned)
+        if cls.is_likely_non_product_image(cleaned):
+            return None
         return cleaned
 
     @staticmethod

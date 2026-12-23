@@ -25,6 +25,7 @@ from backend.schemas import (
     GenerateTTSRequest,
     ManualFallbackScrapeInput,
     ManualLinkProjectCreate,
+    OpenFolderOut,
     PrepareTTSScriptOut,
     PrepareTTSScriptRequest,
     ProductAssetOut,
@@ -58,6 +59,11 @@ from backend.services.gemini_research import run_visual_audit, run_web_research
 from backend.services.image_downloader import download_gallery_images
 from backend.services.scene_recommender import suggest_scene_background
 from backend.services.serializers import asset_to_out, job_to_out, project_to_out
+from backend.services.storage_paths import (
+    get_product_folder_info,
+    get_project_folder_info,
+    open_folder_in_os,
+)
 from backend.services.tts_service import (
     generate_project_tts_and_srt,
     list_thai_voices,
@@ -440,14 +446,11 @@ async def apply_manual_fallback(
 async def _save_uploaded_reference_asset(
     project: Project,
     file: UploadFile,
+    db: Optional[Session] = None,
 ) -> ProductAsset:
     """Save an uploaded reference image to project storage and return an unsaved ProductAsset."""
-    folder_name = (
-        f"{project.product.platform}_{project.product.item_id}"
-        if project.product
-        else f"project_{project.id}"
-    )
-    upload_dir = settings.storage_path / "products" / folder_name / "uploads"
+    folder_name, product_dir = get_product_folder_info(project=project, db=db)
+    upload_dir = product_dir / "uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
 
     ext = Path(file.filename or "upload.jpg").suffix.lower() or ".jpg"
@@ -483,7 +486,7 @@ async def upload_reference_asset(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    asset = await _save_uploaded_reference_asset(project, file)
+    asset = await _save_uploaded_reference_asset(project, file, db=db)
     db.add(asset)
     db.commit()
     db.refresh(asset)
@@ -505,7 +508,7 @@ async def upload_reference_assets_batch(
 
     created_assets: list[ProductAsset] = []
     for file in files:
-        asset = await _save_uploaded_reference_asset(project, file)
+        asset = await _save_uploaded_reference_asset(project, file, db=db)
         db.add(asset)
         created_assets.append(asset)
 
@@ -535,7 +538,8 @@ async def upload_shot_video(
     if ext not in (".mp4", ".mov", ".m4v", ".webm"):
         raise HTTPException(status_code=400, detail="รองรับเฉพาะไฟล์วิดีโอ .mp4, .mov, .m4v หรือ .webm")
 
-    vid_dir = settings.storage_path / "projects" / f"project_{project.id}" / f"02_videos_{shot_mode}"
+    proj_folder_name, proj_dir = get_project_folder_info(project, db=db)
+    vid_dir = proj_dir / f"02_videos_{shot_mode}"
     vid_dir.mkdir(parents=True, exist_ok=True)
     filename = f"shot_{shot_number:02d}{ext}"
     dest = vid_dir / filename
@@ -566,7 +570,7 @@ async def upload_shot_video(
         project_id=project.id,
         source_type="shot_video",
         local_path=str(dest),
-        public_url=f"/storage/projects/project_{project.id}/02_videos_{shot_mode}/{filename}",
+        public_url=f"/storage/projects/{proj_folder_name}/02_videos_{shot_mode}/{filename}",
         angle_type=f"{shot_mode} Video Shot {shot_number}",
         clarity_score=10.0,
         is_hero=False,
@@ -613,12 +617,8 @@ async def upload_shot_keyframe(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    folder_name = (
-        f"{project.product.platform}_{project.product.item_id}"
-        if project.product
-        else f"project_{project.id}"
-    )
-    kf_dir = settings.storage_path / "products" / folder_name / f"keyframes_{shot_mode}"
+    folder_name, product_dir = get_product_folder_info(project=project, db=db)
+    kf_dir = product_dir / f"keyframes_{shot_mode}"
     kf_dir.mkdir(parents=True, exist_ok=True)
 
     ext = Path(file.filename or "keyframe.png").suffix.lower() or ".png"
@@ -683,7 +683,8 @@ async def upload_shot_video(
     if ext not in (".mp4", ".mov", ".m4v", ".webm"):
         raise HTTPException(status_code=400, detail="รองรับเฉพาะไฟล์วิดีโอ .mp4, .mov, .m4v หรือ .webm")
 
-    vid_dir = settings.storage_path / "projects" / f"project_{project.id}" / f"02_videos_{shot_mode}"
+    proj_folder_name, proj_dir = get_project_folder_info(project, db=db)
+    vid_dir = proj_dir / f"02_videos_{shot_mode}"
     vid_dir.mkdir(parents=True, exist_ok=True)
     filename = f"shot_{shot_number:02d}{ext}"
     dest = vid_dir / filename
@@ -714,7 +715,7 @@ async def upload_shot_video(
         project_id=project.id,
         source_type="shot_video",
         local_path=str(dest),
-        public_url=f"/storage/projects/project_{project.id}/02_videos_{shot_mode}/{filename}",
+        public_url=f"/storage/projects/{proj_folder_name}/02_videos_{shot_mode}/{filename}",
         angle_type=f"{shot_mode} Video Shot {shot_number}",
         clarity_score=10.0,
         is_hero=False,
@@ -887,7 +888,7 @@ async def trigger_generate_keyframes(
     req: GenerateKeyframesRequest,
     db: Session = Depends(get_db),
 ):
-    project = dB.query(Project).filter(Project.id == project_id).first()
+    project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
@@ -1132,13 +1133,14 @@ def delete_project_shot(
                         p.rename(tmp_path)
                         temp_renames.append((asset, tmp_path, new_num))
 
+    proj_folder_name, _ = get_project_folder_info(project, db=db)
     for asset, tmp_path, new_num in temp_renames:
         ext = tmp_path.suffix.lower() or ".mp4"
         final_name = f"shot_{new_num:02d}{ext}"
         final_path = tmp_path.with_name(final_name)
         tmp_path.rename(final_path)
         asset.local_path = str(final_path)
-        asset.public_url = f"/storage/projects/project_{project.id}/02_videos_{shot_mode}/{final_name}"
+        asset.public_url = f"/storage/projects/{proj_folder_name}/02_videos_{shot_mode}/{final_name}"
         asset.angle_type = f"{shot_mode} Video Shot {new_num}"
 
     db.commit()
@@ -1215,7 +1217,8 @@ def update_project_srt(
         raise HTTPException(status_code=404, detail="Project not found")
 
     project.srt_content = req.srt_content
-    srt_path = settings.storage_path / "projects" / f"project_{project.id}" / "subtitles_th.srt"
+    _, proj_dir = get_project_folder_info(project, db=db)
+    srt_path = proj_dir / "subtitles_th.srt"
     save_srt_utf8_bom(srt_path, req.srt_content)
     db.commit()
     db.refresh(project)
@@ -1414,4 +1417,32 @@ def download_rendered_video(
         path=str(video_path),
         media_type="video/mp4",
         filename=video_path.name,
+    )
+
+
+@router.post("/{project_id}/open-images-folder", response_model=OpenFolderOut)
+def open_project_images_folder(project_id: int, db: Session = Depends(get_db)):
+    """Open the local / Google Drive folder containing downloaded product reference images."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    folder_name, target_dir = get_product_folder_info(project=project, db=db)
+    opened = open_folder_in_os(target_dir)
+    path_str = str(target_dir.resolve())
+    low = path_str.lower()
+    is_google_drive = ("my drive" in low) or ("googledrive" in low) or ("google drive" in low)
+    return OpenFolderOut(
+        ok=True,
+        opened=opened,
+        folder_name=folder_name,
+        folder_path=path_str,
+        is_google_drive=is_google_drive,
+        message=(
+            f"เปิดโฟลเดอร์ Google Drive แล้ว: {folder_name}"
+            if opened and is_google_drive
+            else f"เปิดโฟลเดอร์แล้ว: {folder_name}"
+            if opened
+            else f"ไม่สามารถเปิดหน้าต่างอัตโนมัติ Path: {path_str}"
+        ),
     )
