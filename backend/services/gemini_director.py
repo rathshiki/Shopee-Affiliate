@@ -23,6 +23,7 @@ def _build_visual_and_scene_direction(project: Project) -> str:
     preset = (project.visual_preset or "Full Review Showcase").strip()
     scene_bg = (project.scene_background or "").strip()
     is_live_seller = "live seller" in preset.lower()
+    is_mirror_selfie = "mirror selfie" in preset.lower()
 
     lines = [f"Selected Visual Preset: {preset}"]
     if scene_bg:
@@ -36,6 +37,17 @@ def _build_visual_and_scene_direction(project: Project) -> str:
             f"- Scene Background: Render every shot consistently in '{bg_desc}' with natural warm daylight or clean indoor live-stream lighting and realistic depth-of-field.\n"
             "- Hand & Presenter Interaction: Natural Thai presenter hand/forearm enters gently from lower/side frame to pick up, hold, rotate, or index-finger-point at key product features/labels while keeping the product upright and unobscured inside the center Safe Zone.\n"
             "- Shot Sequence Continuity: Follow the exact requested shot roles (e.g., 3-Shot: Hook -> Showcase/Demo -> Hero CTA; Multi-Shot: Hook -> Problem -> Detail/Spec -> Usage Demo -> Benefit -> Hero CTA) within this live-seller desk setting."
+        )
+    elif is_mirror_selfie:
+        bg_desc = scene_bg or "realistic natural-light full-length mirror setting matching the clothing style (e.g., minimalist bedroom, cozy condo hallway, or natural-light boutique)"
+        lines.append(
+            "Mirror Selfie Fashion Template Rules (For Apparel / Clothing Products — Keep standard Shot role order UNCHANGED):\n"
+            "- Image Prompt (`image_prompt_en`) MUST specify a photorealistic, candid 9:16 vertical full-body Mirror Selfie fashion photograph referencing the attached clothing product image(s).\n"
+            "- Garment Fidelity: Strictly preserve the exact original color, silhouette/cut, print/pattern, fabric texture, buttons, pockets, collar, seams, and logo details of the featured clothing item.\n"
+            "- Fresh Modern Styling: Design fresh, contemporary complementary outfit pieces (matching bottoms/tops, shoes, bag, jewelry/accessories, and hairstyle) suited to the garment — NEVER copy the original store's outfit pairing or store background.\n"
+            "- Model & Phone-Covering-Face Rule: Use a realistic Thai/Asian model (match gender and age naturally to the garment category) standing in front of a full-length mirror, holding a modern smartphone right in front of their face so the phone COMPLETELY covers the face without obscuring any key detail of the clothing.\n"
+            f"- Full-Body Framing & Setting: Full-body head-to-toe composition with shoes completely visible and natural breathing room around the body for posing/movement. Realistic mirror reflection, accurate human proportions, candid natural daylight in '{bg_desc}', not overly staged, single 9:16 portrait photo, no text, no watermark.\n"
+            "- Video Motion Prompt (`video_motion_prompt_en`) MUST describe natural mirror-selfie posing movement: the model stands in front of the mirror shifting weight smoothly, posing subtly, turning gently to a 3/4 side angle or slight back-angle glance to show the garment's fit, drape, and silhouette — while ALWAYS keeping the smartphone held up covering their face throughout the entire clip. Maintain steady, natural camera motion with moderate pace so fabric patterns, buttons, pockets, and proportions stay crisp and undistorted."
         )
     elif scene_bg:
         lines.append(f"Scene Environment Continuity: Set scenes coherently in '{scene_bg}' while preserving the chosen visual preset.")
@@ -89,7 +101,7 @@ async def run_director_engine(db: Session, project: Project) -> dict[str, Any]:
     context = _build_product_context(project)
     audio_mode = project.audio_mode or "auto"
     visual_preset = project.visual_preset or "Full Review Showcase"
-    if "live seller" in visual_preset.lower() and not (project.scene_background or "").strip():
+    if ("live seller" in visual_preset.lower() or "mirror selfie" in visual_preset.lower()) and not (project.scene_background or "").strip():
         await suggest_scene_background(db, project, force=False)
     visual_scene_direction = _build_visual_and_scene_direction(project)
 
@@ -252,7 +264,7 @@ async def generate_storyboards_from_custom_script(
     project.custom_script = custom_script.strip()
     context = _build_product_context(project)
     visual_preset = project.visual_preset or "Full Review Showcase"
-    if "live seller" in visual_preset.lower() and not (project.scene_background or "").strip():
+    if ("live seller" in visual_preset.lower() or "mirror selfie" in visual_preset.lower()) and not (project.scene_background or "").strip():
         await suggest_scene_background(db, project, force=False)
     visual_scene_direction = _build_visual_and_scene_direction(project)
 
@@ -346,7 +358,7 @@ async def draft_custom_script_with_gemini(
     model = get_text_model(db)
     context = _build_product_context(project)
     visual_preset = project.visual_preset or "Full Review Showcase"
-    if "live seller" in visual_preset.lower() and not (project.scene_background or "").strip():
+    if ("live seller" in visual_preset.lower() or "mirror selfie" in visual_preset.lower()) and not (project.scene_background or "").strip():
         await suggest_scene_background(db, project, force=False)
     visual_scene_direction = _build_visual_and_scene_direction(project)
 

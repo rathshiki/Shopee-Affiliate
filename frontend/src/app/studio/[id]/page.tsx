@@ -113,6 +113,7 @@ const VISUAL_PRESETS = [
   "ASMR Unboxing & Texture (แกะกล่องโชว์ผิวสัมผัส)",
   "Full Review Showcase (รีวิวเน้นจุดขายและสเปก)",
   "Live Seller Desk Showcase (ไลฟ์ขายของ วางสวยๆ หยิบจับ/ชี้จุดเด่น)",
+  "Mirror Selfie Fashion (เซลฟี่หน้ากระจกเต็มตัว — สำหรับเสื้อผ้า/แฟชั่น)",
 ];
 
 const SCENE_BACKGROUND_CHIPS = [
@@ -124,6 +125,14 @@ const SCENE_BACKGROUND_CHIPS = [
   "ร้านอะไหล่ / มุมอู่ซ่อมรถมีชั้นวางของ",
   "โต๊ะรีวิวสกินแคร์/น้ำหอม สตูดิโอไลฟ์ขายของ",
   "โต๊ะทำงาน / มุมแอดมินสายเทคและแกดเจ็ต",
+];
+
+const MIRROR_SELFIE_SCENE_CHIPS = [
+  "หน้ากระจกเต็มตัวในห้องนอนมินิมอล แสงธรรมชาติจากหน้าต่าง",
+  "หน้ากระจกเต็มตัวมุมแต่งตัวในคอนโด โทนอบอุ่นสมจริง",
+  "หน้ากระจกเต็มตัวโถงทางเดิน / ผนังไม้เรียบหรู แสงนุ่มธรรมชาติ",
+  "หน้ากระจกเต็มตัวในห้องลองชุด / บูทีคแฟชั่นสไตล์มินิมอล",
+  "หน้ากระจกเต็มตัวมุมคาเฟ่ / สตูดิโอสตรีทแสงธรรมชาติ",
 ];
 
 export default function StudioProjectPage() {
@@ -523,11 +532,13 @@ export default function StudioProjectPage() {
     }
   }
 
-  async function handleSuggestSceneBg(force = true, quiet = false) {
+  async function handleSuggestSceneBg(force = true, quiet = false, presetOverride?: string) {
     if (!project) return;
     setSuggestingSceneBg(true);
     if (!quiet) setErrorMsg(null);
     try {
+      const targetPreset = presetOverride ?? visualPreset;
+      await updateProject(project.id, { visual_preset: targetPreset });
       const res = await suggestSceneBackground(project.id, force);
       if (res.scene_background) {
         setSceneBackground(res.scene_background);
@@ -540,7 +551,9 @@ export default function StudioProjectPage() {
       }
       if (res.scene_background) {
         setProject((prev) =>
-          prev ? { ...prev, scene_background: res.scene_background } : prev
+          prev
+            ? { ...prev, visual_preset: targetPreset, scene_background: res.scene_background }
+            : prev
         );
       }
       if (!quiet) {
@@ -1211,6 +1224,37 @@ export default function StudioProjectPage() {
       refFiles.length > 0
         ? refFiles.join("\n  - ")
         : "01_product_refs/ (แนบภาพมุมตรงหลักของสินค้าที่ปักหมุดไว้)";
+
+    const isMirrorSelfie = visualPreset.toLowerCase().includes("mirror selfie");
+    if (isMirrorSelfie) {
+      const bgLine = sceneBackground.trim()
+        ? `ฉากหลังที่เลือก: ${sceneBackground.trim()} แสงธรรมชาติ บรรยากาศสมจริง ไม่จัดฉากจนเกินไป`
+        : "เลือกฉากที่เหมาะกับสไตล์สินค้า แสงธรรมชาติ บรรยากาศสมจริง ไม่จัดฉากจนเกินไป";
+
+      return [
+        "=== GEMINI MIRROR SELFIE FASHION PROMPT (9:16 VERTICAL) ===",
+        `Shot ${shot.shot_number} (${shot.shot_role}) • Duration: ${shot.duration_sec}s`,
+        "",
+        "1) แนบไฟล์ภาพสินค้าเสื้อผ้าอ้างอิงจากโฟลเดอร์ 01_product_refs/ คู่กับ Prompt นี้:",
+        `  - ${refsText}`,
+        "",
+        "2) Prompt สำหรับวางในแอป Gemini (สร้างภาพ):",
+        "สร้างภาพถ่ายแฟชั่นสมจริงแนว Mirror Selfie โดยอ้างอิงเสื้อผ้าจากภาพสินค้าที่แนบมา",
+        "รักษาสี รูปทรง ลวดลาย เนื้อผ้า กระดุม กระเป๋า และรายละเอียดสินค้าให้ตรงกับต้นฉบับ",
+        "ออกแบบการแมตช์เสื้อผ้า รองเท้า เครื่องประดับ และทรงผมใหม่ให้ดูทันสมัย เหมาะกับสินค้า ไม่เลียนแบบการแต่งตัวหรือฉากหลังของร้านค้า",
+        "ใช้นางแบบหรือนายแบบ (เพศและอายุให้ดูตามประเภทเสื้อผ้า) ยืนถ่ายเซลฟี่หน้ากระจก ถือโทรศัพท์บังใบหน้าโดยไม่บังรายละเอียดสำคัญของเสื้อผ้า",
+        bgLine,
+        "จัดองค์ประกอบให้เห็นนางแบบเต็มตัวและรองเท้าครบ มีพื้นที่สำหรับขยับตัวเล็กน้อย ภาพสะท้อนและสัดส่วนร่างกายสมจริง",
+        "สร้างภาพทันทีจำนวน 1 ภาพ แนวตั้ง 9:16 ไม่มีข้อความ ไม่มีลายน้ำ",
+        "",
+        `รายละเอียดช็อตนี้ (Scene & Pose): ${shot.image_prompt_en}`,
+        shot.video_motion_prompt_en
+          ? `แนวทางเคลื่อนไหวสำหรับเจนคลิป (Video Motion): ${shot.video_motion_prompt_en}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
 
     return [
       "=== GEMINI IMAGE GENERATION BUNDLE (9:16 VERTICAL) ===",
@@ -2381,39 +2425,79 @@ export default function StudioProjectPage() {
               </div>
 
               <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
                   <label className="block text-xs font-medium text-slate-300">
                     สไตล์คลิป (Visual Preset)
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const livePreset = VISUAL_PRESETS[4];
-                      setVisualPreset(livePreset);
-                      if (!sceneBackground.trim()) {
-                        void handleSuggestSceneBg(false, true);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
-                      visualPreset.toLowerCase().includes("live seller")
-                        ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
-                        : "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-orange-500/40 hover:text-orange-200"
-                    }`}
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    เทมเพลตไลฟ์ขายของ
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const livePreset = VISUAL_PRESETS[4];
+                        setVisualPreset(livePreset);
+                        setScenePresets(SCENE_BACKGROUND_CHIPS);
+                        if (
+                          !sceneBackground.trim() ||
+                          MIRROR_SELFIE_SCENE_CHIPS.includes(sceneBackground.trim())
+                        ) {
+                          void handleSuggestSceneBg(true, true, livePreset);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                        visualPreset.toLowerCase().includes("live seller")
+                          ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
+                          : "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-orange-500/40 hover:text-orange-200"
+                      }`}
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      ไลฟ์ขายของ
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mirrorPreset = VISUAL_PRESETS[5];
+                        setVisualPreset(mirrorPreset);
+                        setScenePresets(MIRROR_SELFIE_SCENE_CHIPS);
+                        if (
+                          !sceneBackground.trim() ||
+                          SCENE_BACKGROUND_CHIPS.includes(sceneBackground.trim())
+                        ) {
+                          void handleSuggestSceneBg(true, true, mirrorPreset);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                        visualPreset.toLowerCase().includes("mirror selfie")
+                          ? "border-fuchsia-500/70 bg-fuchsia-500/20 text-fuchsia-200"
+                          : "border-slate-700 bg-slate-900/70 text-slate-300 hover:border-fuchsia-500/40 hover:text-fuchsia-200"
+                      }`}
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      เซลฟี่หน้ากระจก (เสื้อผ้า)
+                    </button>
+                  </div>
                 </div>
                 <select
                   value={visualPreset}
                   onChange={(e) => {
                     const nextPreset = e.target.value;
                     setVisualPreset(nextPreset);
-                    if (
-                      nextPreset.toLowerCase().includes("live seller") &&
-                      !sceneBackground.trim()
-                    ) {
-                      void handleSuggestSceneBg(false, true);
+                    if (nextPreset.toLowerCase().includes("mirror selfie")) {
+                      setScenePresets(MIRROR_SELFIE_SCENE_CHIPS);
+                      if (
+                        !sceneBackground.trim() ||
+                        SCENE_BACKGROUND_CHIPS.includes(sceneBackground.trim())
+                      ) {
+                        void handleSuggestSceneBg(true, true, nextPreset);
+                      }
+                    } else if (nextPreset.toLowerCase().includes("live seller")) {
+                      setScenePresets(SCENE_BACKGROUND_CHIPS);
+                      if (
+                        !sceneBackground.trim() ||
+                        MIRROR_SELFIE_SCENE_CHIPS.includes(sceneBackground.trim())
+                      ) {
+                        void handleSuggestSceneBg(true, true, nextPreset);
+                      }
                     }
                   }}
                   className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-3 py-2.5 text-xs text-white focus:border-orange-500 focus:outline-none"
@@ -2425,6 +2509,15 @@ export default function StudioProjectPage() {
                   ))}
                 </select>
 
+                {visualPreset.toLowerCase().includes("mirror selfie") && (
+                  <div className="mt-2.5 rounded-xl border border-fuchsia-500/35 bg-fuchsia-950/20 px-3 py-2.5 text-[11px] leading-relaxed text-fuchsia-100/90">
+                    <strong className="text-fuchsia-200">โหมดเซลฟี่หน้ากระจก (สำหรับเสื้อผ้า/แฟชั่น):</strong>{" "}
+                    สร้างภาพเต็มตัวเห็นรองเท้าครบ 9:16 • แมตช์ชุด/รองเท้า/เครื่องประดับ/ทรงผมใหม่ไม่เลียนแบบร้าน •
+                    นางแบบ/นายแบบตามประเภทเสื้อผ้า <strong>ถือมือถือบังใบหน้าตลอด</strong> ไม่บังรายละเอียดเสื้อผ้า •
+                    คลิปวิดีโอจะยืนขยับโพสท่า/หันข้าง/หันหลังโชว์ทรงชุดโดยมือถือบังหน้าตลอดทั้งคลิป
+                  </div>
+                )}
+
                 <div className="mt-3 rounded-xl border border-slate-800 bg-[#070b14]/90 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -2432,7 +2525,9 @@ export default function StudioProjectPage() {
                         ฉากหลัง / สถานที่ถ่ายทำ (Scene Background)
                       </span>
                       <p className="text-[11px] text-slate-400">
-                        วางสินค้าบนโต๊ะสวยๆ หยิบจับ/ชี้จุดเด่น — การเรียง Shot Scene ยังคงเหมือนเดิม
+                        {visualPreset.toLowerCase().includes("mirror selfie")
+                          ? "เลือกมุมกระจกเต็มตัวแสงธรรมชาติให้เข้ากับสไตล์เสื้อผ้า (ไม่เลียนแบบฉากร้านค้า)"
+                          : "วางสินค้าบนโต๊ะสวยๆ หยิบจับ/ชี้จุดเด่น — การเรียง Shot Scene ยังคงเหมือนเดิม"}
                       </p>
                     </div>
                     <button
@@ -2454,7 +2549,11 @@ export default function StudioProjectPage() {
                     type="text"
                     value={sceneBackground}
                     onChange={(e) => setSceneBackground(e.target.value)}
-                    placeholder="เช่น โกดังสินค้า, บรรยากาศบ้าน, โต๊ะในห้องครัว, สวนในบ้าน, ห้องน้ำ หรือพิมพ์เอง..."
+                    placeholder={
+                      visualPreset.toLowerCase().includes("mirror selfie")
+                        ? "เช่น หน้ากระจกเต็มตัวในห้องนอนมินิมอล, มุมแต่งตัวคอนโด, บูทีคแสงธรรมชาติ..."
+                        : "เช่น โกดังสินค้า, บรรยากาศบ้าน, โต๊ะในห้องครัว, สวนในบ้าน, ห้องน้ำ หรือพิมพ์เอง..."
+                    }
                     className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-orange-500 focus:outline-none"
                   />
 
@@ -2465,7 +2564,10 @@ export default function StudioProjectPage() {
                   )}
 
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    {scenePresets.map((preset) => {
+                    {(visualPreset.toLowerCase().includes("mirror selfie")
+                      ? MIRROR_SELFIE_SCENE_CHIPS
+                      : scenePresets
+                    ).map((preset) => {
                       const active = sceneBackground.trim() === preset;
                       return (
                         <button

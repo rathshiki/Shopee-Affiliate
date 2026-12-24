@@ -24,10 +24,38 @@ SCENE_BACKGROUND_PRESETS: list[str] = [
     "โต๊ะทำงาน / มุมแอดมินสายเทคและแกดเจ็ต",
 ]
 
+MIRROR_SELFIE_SCENE_PRESETS: list[str] = [
+    "หน้ากระจกเต็มตัวในห้องนอนมินิมอล แสงธรรมชาติจากหน้าต่าง",
+    "หน้ากระจกเต็มตัวมุมแต่งตัวในคอนโด โทนอบอุ่นสมจริง",
+    "หน้ากระจกเต็มตัวโถงทางเดิน / ผนังไม้เรียบหรู แสงนุ่มธรรมชาติ",
+    "หน้ากระจกเต็มตัวในห้องลองชุด / บูทีคแฟชั่นสไตล์มินิมอล",
+    "หน้ากระจกเต็มตัวมุมคาเฟ่ / สตูดิโอสตรีทแสงธรรมชาติ",
+]
 
-def heuristic_scene_for_product(title: str, description: str = "") -> tuple[str, str]:
+
+def heuristic_scene_for_product(
+    title: str,
+    description: str = "",
+    visual_preset: str = "",
+) -> tuple[str, str]:
     """Choose a matching realistic background from product keywords when AI is unavailable."""
     text = f"{title} {description}".lower()
+    if "mirror selfie" in (visual_preset or "").lower():
+        if any(kw in text for kw in ("สตรีท", "โอเวอร์ไซส์", "ฮู้ด", "ยีนส์", "คาร์โก้", "street", "oversize", "hoodie", "cargo", "denim")):
+            return (
+                "หน้ากระจกเต็มตัวมุมคาเฟ่ / สตูดิโอสตรีทแสงธรรมชาติ",
+                "เป็นเสื้อผ้าสไตล์สตรีท/แคชชวล เหมาะกับฉากกระจกเต็มตัวบรรยากาศสตรีทแสงธรรมชาติ",
+            )
+        if any(kw in text for kw in ("เดรส", "ออกงาน", "สูท", "เบลเซอร์", "เชิ้ต", "dress", "blazer", "suit", "shirt", "office")):
+            return (
+                "หน้ากระจกเต็มตัวโถงทางเดิน / ผนังไม้เรียบหรู แสงนุ่มธรรมชาติ",
+                "เป็นเสื้อผ้าแนวเรียบหรู/ทำงาน เหมาะกับมุมกระจกเต็มตัวผนังเรียบแสงธรรมชาติสมจริง",
+            )
+        return (
+            "หน้ากระจกเต็มตัวในห้องนอนมินิมอล แสงธรรมชาติจากหน้าต่าง",
+            "เป็นสินค้าเสื้อผ้า/แฟชั่น เหมาะกับมุมกระจกเต็มตัวในห้องแสงธรรมชาติที่ไม่จัดฉากเกินไป",
+        )
+
     rules: list[tuple[tuple[str, ...], str, str]] = [
         (
             ("ยาง", "มอเตอร์ไซค์", "รถยนต์", "อะไหล่", "น้ำมันเครื่อง", "ไขควง", "ประแจ", "tire", "motor", "car"),
@@ -78,17 +106,20 @@ async def suggest_scene_background(
     product = project.product
     title = product.title if product else project.name
     description = (product.description or "")[:1000] if product else ""
+    visual_preset = (project.visual_preset or "").strip()
+    is_mirror_selfie = "mirror selfie" in visual_preset.lower()
+    active_presets = MIRROR_SELFIE_SCENE_PRESETS if is_mirror_selfie else SCENE_BACKGROUND_PRESETS
 
     if not force and project.scene_background and project.scene_background.strip():
         return {
             "scene_background": project.scene_background.strip(),
             "reason": "ใช้ฉากหลังที่ตั้งค่าไว้ในโปรเจกต์",
             "source": "existing",
-            "presets": SCENE_BACKGROUND_PRESETS,
+            "presets": active_presets,
         }
 
     # Check if research_summary already recommended a scene background
-    if not force and project.research_summary_json:
+    if not force and not is_mirror_selfie and project.research_summary_json:
         try:
             research = json.loads(project.research_summary_json)
             rec = str(research.get("recommended_scene_background") or "").strip()
@@ -101,12 +132,12 @@ async def suggest_scene_background(
                     "scene_background": rec,
                     "reason": rec_reason or "แนะนำอัตโนมัติจากผลวิจัยสินค้า",
                     "source": "research",
-                    "presets": SCENE_BACKGROUND_PRESETS,
+                    "presets": active_presets,
                 }
         except Exception:
             pass
 
-    fallback_scene, fallback_reason = heuristic_scene_for_product(title, description)
+    fallback_scene, fallback_reason = heuristic_scene_for_product(title, description, visual_preset)
     api_key = get_gemini_api_key(db)
     if not api_key or api_key == "your_gemini_api_key_here":
         project.scene_background = fallback_scene
@@ -116,10 +147,30 @@ async def suggest_scene_background(
             "scene_background": fallback_scene,
             "reason": fallback_reason,
             "source": "fallback",
-            "presets": SCENE_BACKGROUND_PRESETS,
+            "presets": active_presets,
         }
 
-    prompt = f"""คุณคือ Art Director สำหรับคลิป Affiliate สไตล์ไลฟ์ขายของในไทย (วางสินค้าบนโต๊ะด้านหน้า หยิบจับ/ชี้จุดเด่น)
+    if is_mirror_selfie:
+        prompt = f"""คุณคือ Fashion Stylist & Art Director สำหรับถ่ายภาพ/คลิปแฟชั่นแนว Mirror Selfie เต็มตัวหน้ากระจก
+จงเลือก "ฉากหลัง/สถานที่หน้ากระจกเต็มตัว" ภาษาไทย 1 แห่งที่เข้ากับสไตล์เสื้อผ้านี้ที่สุด แสงธรรมชาติ สมจริง ไม่จัดฉากจนเกินไป (ไม่เลียนแบบฉากหลังร้านค้า)
+
+ตัวอย่างฉากหลังหน้ากระจกเต็มตัว:
+- หน้ากระจกเต็มตัวในห้องนอนมินิมอล แสงธรรมชาติจากหน้าต่าง
+- หน้ากระจกเต็มตัวมุมแต่งตัวในคอนโด โทนอบอุ่นสมจริง
+- หน้ากระจกเต็มตัวโถงทางเดิน / ผนังไม้เรียบหรู แสงนุ่มธรรมชาติ
+- หน้ากระจกเต็มตัวในห้องลองชุด / บูทีคแฟชั่นสไตล์มินิมอล
+- หน้ากระจกเต็มตัวมุมคาเฟ่ / สตูดิโอสตรีทแสงธรรมชาติ
+
+ชื่อสินค้าเสื้อผ้า: {title}
+รายละเอียดสินค้า: {description or "-"}
+
+ตอบกลับเป็น JSON เท่านั้น:
+{{
+  "scene_background": "ชื่อฉากหลังหน้ากระจกเต็มตัวภาษาไทยกระชับ ชัดเจน สมจริง",
+  "reason": "เหตุผลสั้นๆ 1 ประโยคว่าทำไมฉากนี้เข้ากับสไตล์เสื้อผ้าชิ้นนี้"
+}}"""
+    else:
+        prompt = f"""คุณคือ Art Director สำหรับคลิป Affiliate สไตล์ไลฟ์ขายของในไทย (วางสินค้าบนโต๊ะด้านหน้า หยิบจับ/ชี้จุดเด่น)
 จงเลือก "สถานที่/ฉากหลัง (Scene Background)" ภาษาไทย 1 แห่งที่สมจริงและเข้ากับสินค้านี้ที่สุด
 
 ตัวอย่างฉากหลัง:
@@ -174,5 +225,5 @@ async def suggest_scene_background(
         "scene_background": scene,
         "reason": reason,
         "source": source,
-        "presets": SCENE_BACKGROUND_PRESETS,
+        "presets": active_presets,
     }

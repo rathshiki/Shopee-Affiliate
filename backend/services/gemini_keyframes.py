@@ -29,6 +29,7 @@ def build_global_visual_bible(project: Project) -> str:
     preset = project.visual_preset or "Full Review Showcase"
     scene_bg = (project.scene_background or "").strip()
     is_live_seller = "live seller" in preset.lower()
+    is_mirror_selfie = "mirror selfie" in preset.lower()
 
     specs_summary = ""
     if project.research_summary_json:
@@ -46,9 +47,14 @@ def build_global_visual_bible(project: Project) -> str:
         if is_live_seller
         else ""
     )
+    mirror_clause = (
+        "Mirror Selfie Fashion Framing: photorealistic full-body 9:16 mirror selfie of a realistic model (gender & age matched to garment) standing head-to-toe with shoes fully visible and room for slight movement, holding a smartphone covering their face without blocking clothing details. Preserve exact garment color, cut, pattern, fabric texture, buttons, and pockets from references; design fresh modern complementary styling/shoes/accessories/hairstyle NOT copying seller styling or store background; authentic natural-light interior mirror reflection with realistic body proportions, no text, no watermark. "
+        if is_mirror_selfie
+        else ""
+    )
 
     return (
-        f"GlobalVisualBible -> Product: '{title}'. Visual Style Preset: '{preset}'. {bg_clause}{live_clause}{specs_summary} "
+        f"GlobalVisualBible -> Product: '{title}'. Visual Style Preset: '{preset}'. {bg_clause}{live_clause}{mirror_clause}{specs_summary} "
         "Maintain consistent photorealistic studio/UGC lighting, natural skin tones, crisp commercial color grading, "
         "and strict physical continuity of the exact product shape, color, materials, logo, and packaging typography across every shot."
     )
@@ -229,10 +235,22 @@ async def generate_single_shot_keyframe(
             "Fix these exact visual defects while keeping the product 100% faithful to Reference Image #1."
         )
 
+    is_mirror_selfie = "mirror selfie" in (project.visual_preset or "").lower()
+    mirror_selfie_block = (
+        "\nMIRROR SELFIE FASHION RULES:\n"
+        "- Generate 1 single photorealistic vertical 9:16 Mirror Selfie fashion photograph.\n"
+        "- Full-body head-to-toe framing showing complete outfit and shoes with space around the body for subtle movement.\n"
+        "- Model (gender & age matched to the garment) stands facing the mirror holding a smartphone directly in front of their face (face completely covered by phone) without blocking important garment details.\n"
+        "- Strictly keep original garment color, silhouette, pattern, fabric texture, buttons, pockets, and details; coordinate fresh modern shoes/accessories/hairstyle without copying seller styling or store background.\n"
+        "- Natural candid lighting, realistic mirror reflection and body proportions, no text, no watermark.\n"
+        if is_mirror_selfie
+        else ""
+    )
+
     full_prompt = f"""{visual_bible}
 
 Shot {shot_number} ({target_shot.get('shot_role', '')}):
-{target_shot.get('image_prompt_en', '')}
+{target_shot.get('image_prompt_en', '')}{mirror_selfie_block}
 
 STRICT PRESERVATION & 9:16 SAFE ZONE RULES:
 - Use the attached reference product images (especially Reference #1 Front Hero Shot) as the exact physical product.
