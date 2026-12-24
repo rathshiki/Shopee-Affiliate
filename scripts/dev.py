@@ -1,4 +1,5 @@
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,6 +18,8 @@ def main():
     venv_python = next((p for p in venv_candidates if p.exists()), None)
     py_exe = str(venv_python) if venv_python else sys.executable
 
+    popen_kwargs = {"start_new_session": True} if os.name != "nt" else {}
+
     print("[Affiliate Video Studio] Starting FastAPI Backend on http://127.0.0.1:8000 ...")
     backend_proc = subprocess.Popen(
         [
@@ -33,13 +36,21 @@ def main():
             "backend",
         ],
         cwd=str(ROOT),
+        **popen_kwargs,
     )
+
+    # Clear stale production .next build cache so next dev never serves 404 CSS/JS chunks
+    next_dir = ROOT / "frontend" / ".next"
+    if (next_dir / "BUILD_ID").exists():
+        print("[Affiliate Video Studio] Clearing stale production .next cache before starting dev server...")
+        shutil.rmtree(next_dir, ignore_errors=True)
 
     npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
     print("[Affiliate Video Studio] Starting Next.js Frontend on http://localhost:3000 ...")
     frontend_proc = subprocess.Popen(
         [npm_cmd, "run", "dev"],
         cwd=str(ROOT / "frontend"),
+        **popen_kwargs,
     )
 
     procs = [backend_proc, frontend_proc]
@@ -54,11 +65,16 @@ def main():
                         capture_output=True,
                     )
                 else:
-                    p.terminate()
+                    try:
+                        os.killpg(os.getpgid(p.pid), signal.SIGTERM)
+                    except Exception:
+                        p.terminate()
         sys.exit(0)
 
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, shutdown)
 
     try:
         while True:

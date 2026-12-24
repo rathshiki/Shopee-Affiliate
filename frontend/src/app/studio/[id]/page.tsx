@@ -27,6 +27,7 @@ import {
   PinOff,
   Play,
   Plus,
+  Redo2,
   RefreshCw,
   Save,
   Scissors,
@@ -34,6 +35,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Undo2,
   Upload,
   Video,
   Volume2,
@@ -134,6 +136,33 @@ const MIRROR_SELFIE_SCENE_CHIPS = [
   "หน้ากระจกเต็มตัวในห้องลองชุด / บูทีคแฟชั่นสไตล์มินิมอล",
   "หน้ากระจกเต็มตัวมุมคาเฟ่ / สตูดิโอสตรีทแสงธรรมชาติ",
 ];
+
+interface StudioUndoSnapshot {
+  label?: string;
+  affiliateLink: string;
+  affiliateLinkShopee: string;
+  affiliateLinkFb: string;
+  affiliateSubId1: string;
+  audioMode: string;
+  visualPreset: string;
+  sceneBackground: string;
+  customScript: string;
+  shots3: StoryboardShot[];
+  shotsMulti: StoryboardShot[];
+  ttsSentences: TTSSentenceItem[];
+  srtDraft: string;
+  selectedBgm: string;
+  bgmVolume: number;
+  includeHeadline: boolean;
+  headlinePosition: "top" | "bottom_mid";
+  includeSubtitles: boolean;
+  includeVoiceover: boolean;
+  keepOriginalAudio: boolean;
+  headlineStyle: TextStyleConfig;
+  subtitleStyle: TextStyleConfig;
+}
+
+const MAX_UNDO_HISTORY = 30;
 
 export default function StudioProjectPage() {
   const params = useParams();
@@ -275,6 +304,242 @@ export default function StudioProjectPage() {
   const [fbImagesText, setFbImagesText] = useState("");
 
   const lastSavedCustomScriptRef = useRef<string>("");
+  const [undoStack, setUndoStack] = useState<StudioUndoSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<StudioUndoSnapshot[]>([]);
+  const historyReadyRef = useRef<boolean>(false);
+  const lastSnapshotRef = useRef<StudioUndoSnapshot | null>(null);
+  const lastSnapshotJsonRef = useRef<string>("");
+  const suppressHistoryRef = useRef<boolean>(false);
+
+  const captureCurrentSnapshot = useCallback(
+    (label?: string): StudioUndoSnapshot => ({
+      label,
+      affiliateLink,
+      affiliateLinkShopee,
+      affiliateLinkFb,
+      affiliateSubId1,
+      audioMode,
+      visualPreset,
+      sceneBackground,
+      customScript,
+      shots3: JSON.parse(JSON.stringify(shots3)),
+      shotsMulti: JSON.parse(JSON.stringify(shotsMulti)),
+      ttsSentences: JSON.parse(JSON.stringify(ttsSentences)),
+      srtDraft,
+      selectedBgm,
+      bgmVolume,
+      includeHeadline,
+      headlinePosition,
+      includeSubtitles,
+      includeVoiceover,
+      keepOriginalAudio,
+      headlineStyle: { ...headlineStyle },
+      subtitleStyle: { ...subtitleStyle },
+    }),
+    [
+      affiliateLink,
+      affiliateLinkShopee,
+      affiliateLinkFb,
+      affiliateSubId1,
+      audioMode,
+      visualPreset,
+      sceneBackground,
+      customScript,
+      shots3,
+      shotsMulti,
+      ttsSentences,
+      srtDraft,
+      selectedBgm,
+      bgmVolume,
+      includeHeadline,
+      headlinePosition,
+      includeSubtitles,
+      includeVoiceover,
+      keepOriginalAudio,
+      headlineStyle,
+      subtitleStyle,
+    ]
+  );
+
+  const serializeSnapshot = (snap: StudioUndoSnapshot): string => {
+    const { label: _ignored, ...rest } = snap;
+    return JSON.stringify(rest);
+  };
+
+  const pushManualUndoCheckpoint = useCallback(
+    (label: string) => {
+      if (!historyReadyRef.current) return;
+      const snap = captureCurrentSnapshot(label);
+      const serialized = serializeSnapshot(snap);
+      setUndoStack((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && serializeSnapshot(last) === serialized) {
+          return prev;
+        }
+        return [...prev.slice(-(MAX_UNDO_HISTORY - 1)), snap];
+      });
+      setRedoStack([]);
+      lastSnapshotRef.current = snap;
+      lastSnapshotJsonRef.current = serialized;
+    },
+    [captureCurrentSnapshot]
+  );
+
+  const applyUndoSnapshot = useCallback(
+    async (target: StudioUndoSnapshot, direction: "undo" | "redo", remainingCount: number) => {
+      suppressHistoryRef.current = true;
+      setAffiliateLink(target.affiliateLink);
+      setAffiliateLinkShopee(target.affiliateLinkShopee);
+      setAffiliateLinkFb(target.affiliateLinkFb);
+      setAffiliateSubId1(target.affiliateSubId1);
+      setAudioMode(target.audioMode);
+      setVisualPreset(target.visualPreset);
+      setSceneBackground(target.sceneBackground);
+      lastSavedCustomScriptRef.current = target.customScript;
+      setCustomScript(target.customScript);
+      setShots3(JSON.parse(JSON.stringify(target.shots3)));
+      setShotsMulti(JSON.parse(JSON.stringify(target.shotsMulti)));
+      setTtsSentences(JSON.parse(JSON.stringify(target.ttsSentences)));
+      setSrtDraft(target.srtDraft);
+      setSelectedBgm(target.selectedBgm);
+      setBgmVolume(target.bgmVolume);
+      setIncludeHeadline(target.includeHeadline);
+      setHeadlinePosition(target.headlinePosition);
+      setIncludeSubtitles(target.includeSubtitles);
+      setIncludeVoiceover(target.includeVoiceover);
+      setKeepOriginalAudio(target.keepOriginalAudio);
+      setHeadlineStyle({ ...target.headlineStyle });
+      setSubtitleStyle({ ...target.subtitleStyle });
+
+      lastSnapshotRef.current = target;
+      lastSnapshotJsonRef.current = serializeSnapshot(target);
+
+      const actionName = direction === "undo" ? "ย้อนกลับ (Undo)" : "ทำซ้ำ (Redo)";
+      const labelPart = target.label ? ` • ${target.label}` : "";
+      const remainPart =
+        direction === "undo"
+          ? remainingCount > 0
+            ? ` (เหลืออีก ${remainingCount} ขั้น)`
+            : " (ถึงจุดเริ่มต้นแล้ว)"
+          : "";
+      setToast(`${actionName}${labelPart}${remainPart}`);
+
+      if (project) {
+        try {
+          await updateProject(project.id, {
+            affiliate_link: target.affiliateLink,
+            affiliate_link_shopee: target.affiliateLinkShopee,
+            affiliate_link_fb: target.affiliateLinkFb,
+            affiliate_sub_id_1: target.affiliateSubId1,
+            audio_mode: target.audioMode,
+            visual_preset: target.visualPreset,
+            scene_background: target.sceneBackground,
+            custom_script: target.customScript,
+            storyboard_3shot: target.shots3,
+            storyboard_multishot: target.shotsMulti,
+          });
+          if (target.srtDraft.trim()) {
+            await updateProjectSrt(project.id, target.srtDraft);
+          }
+        } catch {}
+      }
+
+      setTimeout(() => {
+        suppressHistoryRef.current = false;
+      }, 650);
+    },
+    [project]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const current = captureCurrentSnapshot();
+    const target = undoStack[undoStack.length - 1];
+    const nextUndo = undoStack.slice(0, -1);
+    setUndoStack(nextUndo);
+    setRedoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), current]);
+    void applyUndoSnapshot(target, "undo", nextUndo.length);
+  }, [undoStack, captureCurrentSnapshot, applyUndoSnapshot]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) return;
+    const current = captureCurrentSnapshot();
+    const target = redoStack[redoStack.length - 1];
+    const nextRedo = redoStack.slice(0, -1);
+    setRedoStack(nextRedo);
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), current]);
+    void applyUndoSnapshot(target, "redo", nextRedo.length);
+  }, [redoStack, captureCurrentSnapshot, applyUndoSnapshot]);
+
+  // Auto-record debounced undo snapshots whenever editable Studio state changes
+  useEffect(() => {
+    if (!project || loading) return;
+    const snap = captureCurrentSnapshot();
+    const serialized = serializeSnapshot(snap);
+
+    if (!historyReadyRef.current) {
+      historyReadyRef.current = true;
+      lastSnapshotRef.current = snap;
+      lastSnapshotJsonRef.current = serialized;
+      return;
+    }
+
+    if (suppressHistoryRef.current) {
+      lastSnapshotRef.current = snap;
+      lastSnapshotJsonRef.current = serialized;
+      return;
+    }
+
+    if (serialized === lastSnapshotJsonRef.current) return;
+
+    const timer = setTimeout(() => {
+      if (suppressHistoryRef.current) return;
+      const prevSnap = lastSnapshotRef.current;
+      if (prevSnap && serializeSnapshot(prevSnap) !== serialized) {
+        setUndoStack((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && serializeSnapshot(last) === serializeSnapshot(prevSnap)) {
+            return prev;
+          }
+          return [...prev.slice(-(MAX_UNDO_HISTORY - 1)), prevSnap];
+        });
+        setRedoStack([]);
+      }
+      lastSnapshotRef.current = snap;
+      lastSnapshotJsonRef.current = serialized;
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [project, loading, captureCurrentSnapshot]);
+
+  // Keyboard shortcuts: Cmd/Ctrl+Z (Undo) & Cmd/Ctrl+Shift+Z (Redo) outside text inputs
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || target?.isContentEditable) {
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if (
+        (e.key.toLowerCase() === "z" && e.shiftKey) ||
+        (e.key.toLowerCase() === "y" && !e.metaKey)
+      ) {
+        if (redoStack.length > 0) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undoStack.length, redoStack.length, handleUndo, handleRedo]);
 
   const syncStateFromProject = useCallback((data: Project) => {
     setProject(data);
@@ -597,6 +862,7 @@ export default function StudioProjectPage() {
       setErrorMsg("ยังไม่พบข้อมูลโปรเจกต์ กรุณารีเฟรชหน้าเว็บ");
       return;
     }
+    pushManualUndoCheckpoint("ก่อนรันวิจัย + เขียนบทอัตโนมัติ");
     setBusyAction("full_phase2");
     setHideProjectError(true);
     setErrorMsg(null);
@@ -661,6 +927,7 @@ export default function StudioProjectPage() {
       setErrorMsg("ยังไม่พบข้อมูลโปรเจกต์ กรุณารีเฟรชหน้าเว็บ");
       return;
     }
+    pushManualUndoCheckpoint("ก่อนเขียนบท Storyboard ใหม่");
     setBusyAction("director");
     setHideProjectError(true);
     setErrorMsg(null);
@@ -692,6 +959,7 @@ export default function StudioProjectPage() {
       setErrorMsg("ยังไม่พบข้อมูลโปรเจกต์ กรุณารีเฟรชหน้าเว็บ");
       return;
     }
+    pushManualUndoCheckpoint("ก่อนให้ AI ร่างบทใหม่");
     setBusyAction("draft_custom_script");
     setHideProjectError(true);
     setErrorMsg(null);
@@ -729,6 +997,7 @@ export default function StudioProjectPage() {
       setErrorMsg("กรุณาพิมพ์หรือวางบทภาษาไทยในช่อง Custom Script ก่อนกดสร้าง Prompt");
       return;
     }
+    pushManualUndoCheckpoint("ก่อนแตกฉากจาก Custom Script");
     setBusyAction("custom_script");
     setHideProjectError(true);
     setErrorMsg(null);
@@ -837,6 +1106,7 @@ export default function StudioProjectPage() {
     moveMode: "discard" | "move_next" | "move_prev"
   ) {
     if (!project) return;
+    pushManualUndoCheckpoint(`ก่อนลบ Shot ${shotNumber}`);
     const key = `${shotMode}-${shotNumber}`;
     setDeletingShotKey(key);
     setHideProjectError(true);
@@ -1011,10 +1281,12 @@ export default function StudioProjectPage() {
   }
 
   function removeTtsSentence(idx: number) {
+    pushManualUndoCheckpoint(`ก่อนลบประโยคที่ ${idx + 1}`);
     setTtsSentences((prev) => prev.filter((_, i) => i !== idx));
   }
 
   function mergeTtsSentenceWithNext(idx: number) {
+    pushManualUndoCheckpoint(`ก่อนรวมประโยคที่ ${idx + 1}-${idx + 2}`);
     setTtsSentences((prev) => {
       if (idx < 0 || idx >= prev.length - 1) return prev;
       const curr = prev[idx];
@@ -1578,6 +1850,48 @@ export default function StudioProjectPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Undo / Redo Buttons */}
+            <div className="inline-flex items-center overflow-hidden rounded-xl border border-slate-700 bg-slate-900">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                title={
+                  undoStack.length > 0
+                    ? `ย้อนกลับ (⌘Z / Ctrl+Z)${
+                        undoStack[undoStack.length - 1]?.label
+                          ? ` — ${undoStack[undoStack.length - 1].label}`
+                          : ""
+                      }`
+                    : "ยังไม่มีประวัติให้ย้อนกลับ (⌘Z)"
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-800 hover:text-orange-300 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span>ย้อนกลับ</span>
+                {undoStack.length > 0 && (
+                  <span className="rounded-full bg-orange-500/20 px-1.5 py-0.5 text-[10px] font-bold text-orange-300">
+                    {undoStack.length}
+                  </span>
+                )}
+              </button>
+              <div className="h-4 w-px bg-slate-700" />
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                title={
+                  redoStack.length > 0
+                    ? `ทำซ้ำ (⌘⇧Z / Ctrl+Shift+Z) — เหลือ ${redoStack.length} ขั้น`
+                    : "ยังไม่มีรายการทำซ้ำ (⌘⇧Z)"
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-800 hover:text-sky-300 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">ทำซ้ำ</span>
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
