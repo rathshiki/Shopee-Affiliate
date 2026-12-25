@@ -1,3 +1,4 @@
+import ast
 import asyncio
 import json
 import re
@@ -131,19 +132,213 @@ def test_gemini_connection(
         raise ValueError(f"เชื่อมต่อ Gemini API ไม่สำเร็จ ({model}): {exc}")
 
 
+def _extract_balanced_json(text: str) -> Optional[str]:
+    """Return first balanced {...} or [...] slice, ignoring braces inside string literals."""
+    start_idx = -1
+    open_ch = ""
+    for i, ch in enumerate(text):
+        if ch in ("{", "["):
+            start_idx = i
+            open_ch = ch
+            break
+    if start_idx == -1:
+        return None
+    close_ch = "}" if open_ch == "{" else "]"
+    depth = 0
+    in_str = False
+    escaped = False
+    for i in range(start_idx, len(text)):
+        ch = text[i]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return text[start_idx : i + 1]
+    return text[start_idx:]
+
+
+def _sanitize_json_like_text(candidate: str) -> str:
+    """Repair common LLM JSON glitches (trailing commas, comments, smart quotes, raw control chars in strings)."""
+    out: list[str] = []
+    n = len(candidate)
+    i = 0
+    in_str = False
+    str_close_char = '"'
+    escaped = False
+
+    while i < n:
+        ch = candidate[i]
+        if in_str:
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif ch == "\\":
+                out.append(ch)
+                escaped = True
+            elif ch == str_close_char or (str_close_char == "”" and ch == '"'):
+                out.append('"')
+                in_str = False
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\r":
+                if i + 1 < n and candidate[i + 1] == "\n":
+                    i += 1
+                out.append("\\n")
+            elif ch == "\t":
+                out.append("\\t")
+            elif ord(ch) >= 32:
+                out.append(ch)
+            i += 1
+            continue
+
+        # Outside string literals
+        if ch == "“":
+            out.append('"')
+            in_str = True
+            str_close_char = "”"
+            i += 1
+            continue
+        if ch == '"':
+            out.append(ch)
+            in_str = True
+            str_close_char = '"'
+            i += 1
+            continue
+        # Strip // line comments
+        if ch == "/" and i + 1 < n and candidate[i + 1] == "/":
+            nl = candidate.find("\n", i + 2)
+            i = n if nl == -1 else nl
+            continue
+        # Strip /* ... */ block comments
+        if ch == "/" and i + 1 < n and candidate[i + 1] == "*":
+            end = candidate.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        # Drop duplicate or trailing comma before } / ] / ,
+        if ch == ",":
+            j = i + 1
+            while j < n and candidate[j] in " \t\r\n":
+                j += 1
+            if j < n and candidate[j] in ("}", "]", ","):
+                i += 1
+                continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def _repair_outside_string_syntax(cleaned: str) -> str:
+    """Repair unquoted/single-quoted keys, leading commas, or missing commas ONLY outside JSON string literals."""
+    # First tokenize into string literals vs non-string chunks so we never corrupt text inside "..."
+    parts: list[tuple[bool, str]] = []
+    n = len(cleaned)
+    i = 0
+    in_str = False
+    escaped = False
+    buf_start = 0
+
+    while i < n:
+        ch = cleaned[i]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                parts.append((True, cleaned[buf_start : i + 1]))
+                buf_start = i + 1
+                in_str = False
+        else:
+            if ch == '"':
+                if i > buf_start:
+                    parts.append((False, cleaned[buf_start:i]))
+                buf_start = i
+                in_str = True
+        i += 1
+    if buf_start < n:
+        parts.append((in_str, cleaned[buf_start:]))
+
+    repaired_chunks: list[str] = []
+    for is_str, chunk in parts:
+        if is_str:
+            repaired_chunks.append(chunk)
+            continue
+        # Remove stray leading comma right after { or [
+        c = re.sub(r"([{\[]\s*),+", r"\1", chunk)
+        # Quote unquoted keys like { key: "val" } or ,\n key: "val"
+        c = re.sub(r"([{\[,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:", r'\1"\2":', c)
+        # Convert single-quoted keys 'key': to "key":
+        c = re.sub(r"([{\[,]\s*|\n\s*)'([A-Za-z0-9_]+)'\s*:", r'\1"\2":', c)
+        repaired_chunks.append(c)
+
+    joined = "".join(repaired_chunks)
+    # Add missing comma before a new line's "key": property (safe boundary match)
+    joined = re.sub(
+        r'(true|false|null|-?\d+(?:\.\d+)?|"[^"\r\n]*"|\}|\])\s*\r?\n(\s*"[^"\r\n]+"\s*:)',
+        r"\1,\n\2",
+        joined,
+    )
+    return _sanitize_json_like_text(joined)
+
+
 def parse_json_response(raw_text: str) -> Any:
     if not raw_text:
         raise ValueError("Empty response from Gemini")
     text = raw_text.strip()
     text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s*```$", "", text)
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        obj_match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", text)
-        if obj_match:
-            return json.loads(obj_match.group(1))
-        raise
+
+    candidates = [text]
+    balanced = _extract_balanced_json(text)
+    if balanced and balanced != text:
+        candidates.append(balanced)
+    regex_match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", text)
+    if regex_match and regex_match.group(1) not in candidates:
+        candidates.append(regex_match.group(1))
+
+    last_err: Optional[Exception] = None
+    for cand in candidates:
+        try:
+            return json.loads(cand)
+        except json.JSONDecodeError as exc:
+            last_err = exc
+
+        sanitized = _sanitize_json_like_text(cand)
+        try:
+            return json.loads(sanitized)
+        except json.JSONDecodeError as exc:
+            last_err = exc
+
+        repaired = _repair_outside_string_syntax(sanitized)
+        try:
+            return json.loads(repaired)
+        except json.JSONDecodeError as exc:
+            last_err = exc
+
+        try:
+            py_like = re.sub(r"\btrue\b", "True", repaired)
+            py_like = re.sub(r"\bfalse\b", "False", py_like)
+            py_like = re.sub(r"\bnull\b", "None", py_like)
+            lit = ast.literal_eval(py_like)
+            if isinstance(lit, (dict, list)):
+                return lit
+        except Exception:
+            pass
+
+    raise ValueError(f"รูปแบบ JSON จาก Gemini ไม่สมบูรณ์: {last_err}")
 
 
 DEFAULT_TEXT_FALLBACK_MODELS = [
@@ -203,3 +398,38 @@ async def generate_content_with_retry(
             raise classified
         raise last_exc
     raise RuntimeError("Gemini call failed without exception")
+
+
+async def generate_json_with_retry(
+    client: genai.Client,
+    model: str,
+    contents: Any,
+    config: Optional[types.GenerateContentConfig] = None,
+    step: str = "gemini",
+    fallback_models: Optional[list[str]] = None,
+    json_attempts: int = 2,
+) -> Any:
+    """Call Gemini and parse JSON, automatically retrying once if the model emits corrupt/truncated JSON."""
+    last_err: Optional[Exception] = None
+    for attempt in range(1, max(1, json_attempts) + 1):
+        resp = await generate_content_with_retry(
+            client=client,
+            model=model,
+            contents=contents,
+            config=config,
+            step=step,
+            fallback_models=fallback_models,
+        )
+        try:
+            return parse_json_response(getattr(resp, "text", "") or "")
+        except ValueError as exc:
+            last_err = exc
+            if attempt < json_attempts:
+                print(
+                    f"[Gemini][JSONRetry] step={step} attempt={attempt} failed JSON parse ({exc}); retrying...",
+                    flush=True,
+                )
+                await asyncio.sleep(0.8)
+                continue
+            raise
+    raise last_err or ValueError("Empty JSON response from Gemini")

@@ -9,6 +9,7 @@ from backend.services.gemini_client import (
     InsufficientCreditsOrQuotaError,
     classify_gemini_error,
     generate_content_with_retry,
+    generate_json_with_retry,
     get_genai_client,
     get_text_model,
     parse_json_response,
@@ -184,7 +185,7 @@ Ensure `storyboard_3shot` has EXACTLY 3 shots (10-15s total), and `storyboard_mu
 
     try:
         print(f"[Phase2][Director] Project #{project.id}: generating voiceover + 3-Shot & Multi-Shot (model={model})", flush=True)
-        resp = await generate_content_with_retry(
+        data = await generate_json_with_retry(
             client=client,
             model=model,
             contents=prompt,
@@ -194,7 +195,6 @@ Ensure `storyboard_3shot` has EXACTLY 3 shots (10-15s total), and `storyboard_mu
             ),
             step="director_script",
         )
-        data = parse_json_response(resp.text)
         print(f"[Phase2][Director] Project #{project.id}: Director storyboards completed", flush=True)
     except Exception as exc:
         classified = classify_gemini_error(exc, step="director_script")
@@ -313,7 +313,7 @@ Output strictly valid JSON:
 
     try:
         print(f"[Phase2][CustomScript] Project #{project.id}: parsing custom script into 3-Shot & Multi-Shot (model={model})", flush=True)
-        resp = await generate_content_with_retry(
+        data = await generate_json_with_retry(
             client=client,
             model=model,
             contents=prompt,
@@ -323,7 +323,6 @@ Output strictly valid JSON:
             ),
             step="custom_script",
         )
-        data = parse_json_response(resp.text)
         print(f"[Phase2][CustomScript] Project #{project.id}: Custom script storyboards completed", flush=True)
     except Exception as exc:
         classified = classify_gemini_error(exc, step="custom_script")
@@ -397,7 +396,7 @@ async def draft_custom_script_with_gemini(
             f"[Phase2][DraftScript] Project #{project.id}: drafting Thai custom script (model={model}, style={style})",
             flush=True,
         )
-        resp = await generate_content_with_retry(
+        data = await generate_json_with_retry(
             client=client,
             model=model,
             contents=prompt,
@@ -407,7 +406,6 @@ async def draft_custom_script_with_gemini(
             ),
             step="draft_custom_script",
         )
-        data = parse_json_response(resp.text)
         print(f"[Phase2][DraftScript] Project #{project.id}: script draft completed", flush=True)
     except Exception as exc:
         classified = classify_gemini_error(exc, step="draft_custom_script")

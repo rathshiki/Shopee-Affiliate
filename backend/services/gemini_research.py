@@ -14,6 +14,7 @@ from backend.services.gemini_client import (
     InsufficientCreditsOrQuotaError,
     classify_gemini_error,
     generate_content_with_retry,
+    generate_json_with_retry,
     get_execution_mode,
     get_genai_client,
     get_text_model,
@@ -136,7 +137,7 @@ async def run_web_research(
 
     try:
         print(f"[Phase2][Research] Project #{project.id}: structuring summary JSON (model={model})", flush=True)
-        json_resp = await generate_content_with_retry(
+        research_data = await generate_json_with_retry(
             client=client,
             model=model,
             contents=structure_prompt,
@@ -146,7 +147,6 @@ async def run_web_research(
             ),
             step="research_summary",
         )
-        research_data = parse_json_response(json_resp.text)
         print(f"[Phase2][Research] Project #{project.id}: summary JSON completed", flush=True)
     except Exception as exc:
         classified = classify_gemini_error(exc, step="research_summary")
@@ -268,7 +268,7 @@ async def run_visual_audit(
 
     try:
         print(f"[Phase2][Vision] Project #{project.id}: auditing {len(valid_assets)} image(s) (model={model})", flush=True)
-        resp = await generate_content_with_retry(
+        audit_list = await generate_json_with_retry(
             client=client,
             model=model,
             contents=contents,
@@ -278,7 +278,6 @@ async def run_visual_audit(
             ),
             step="visual_audit",
         )
-        audit_list = parse_json_response(resp.text)
         print(f"[Phase2][Vision] Project #{project.id}: Vision audit completed", flush=True)
     except Exception as exc:
         classified = classify_gemini_error(exc, step="visual_audit")
