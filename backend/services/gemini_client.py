@@ -99,12 +99,18 @@ def get_execution_mode(db: Optional[Session] = None) -> str:
     return get_effective_settings(db)["execution_mode"]
 
 
-def get_genai_client(db: Optional[Session] = None, api_key_override: Optional[str] = None) -> genai.Client:
+def get_genai_client(
+    db: Optional[Session] = None,
+    api_key_override: Optional[str] = None,
+    api_version: Optional[str] = None,
+) -> genai.Client:
     api_key = (api_key_override or "").strip() or get_gemini_api_key(db)
     if not api_key or api_key == "your_gemini_api_key_here":
         raise ValueError(
             "ยังไม่ได้ตั้งค่า GEMINI_API_KEY — กดปุ่ม 'ตั้งค่า API & โหมดทำงาน' มุมขวาบนเพื่อใส่คีย์ได้ทันที"
         )
+    if api_version:
+        return genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version=api_version))
     return genai.Client(api_key=api_key)
 
 

@@ -22,6 +22,7 @@ from backend.services.gemini_client import (
     InsufficientCreditsOrQuotaError,
     classify_gemini_error,
     get_gemini_api_key,
+    get_genai_client,
 )
 from backend.services.video_assembler import _probe_media, get_ffmpeg_exe
 
@@ -632,7 +633,7 @@ class GeminiTTSProvider(TTSProvider):
         rate: str,
         output_mp3_path: Path,
     ) -> tuple[float, list[dict[str, Any]]]:
-        from google import genai
+        import base64
 
         api_key = get_gemini_api_key(self.db)
         if not api_key:
@@ -642,8 +643,9 @@ class GeminiTTSProvider(TTSProvider):
 
         voice_name = voice.split(":", 1)[1] if ":" in voice else "Aoede"
 
-        def _call_sync() -> bytes:
-            client = genai.Client(api_key=api_key)
+        def _call_sync() -> tuple[bytes, str]:
+            # Gemini TTS speech_config requires v1beta in google-genai 3.x (default is v1)
+            client = get_genai_client(self.db, api_version="v1beta")
             resp = client.models.generate_content(
                 model="gemini-2.5-flash-preview-tts",
                 contents=f"อ่านออกเสียงภาษาไทยประโยคนี้อย่างเป็นธรรมชาติ ชัดเจน น้ำเสียงเหมาะกับคลิปสั้น:\n{text}",
@@ -665,28 +667,34 @@ class GeminiTTSProvider(TTSProvider):
                 for part in parts:
                     inline = getattr(part, "inline_data", None)
                     if inline and getattr(inline, "data", None):
-                        return inline.data
+                        raw = inline.data
+                        if isinstance(raw, str):
+                            raw = base64.b64decode(raw)
+                        return bytes(raw), str(getattr(inline, "mime_type", "") or "")
             raise ValueError("Gemini TTS ไม่ได้ส่งข้อมูลเสียงกลับมา")
 
         try:
-            pcm_bytes = await asyncio.to_thread(_call_sync)
+            audio_bytes, mime_type = await asyncio.to_thread(_call_sync)
         except Exception as exc:
             raise classify_gemini_error(exc, step="tts")
 
         output_mp3_path.parent.mkdir(parents=True, exist_ok=True)
-        pcm_path = output_mp3_path.with_suffix(".pcm")
-        pcm_path.write_bytes(pcm_bytes)
+        low_mime = mime_type.lower()
+        is_raw_pcm = (not low_mime) or ("pcm" in low_mime) or ("l16" in low_mime)
+        raw_ext = ".pcm" if is_raw_pcm else (".wav" if "wav" in low_mime else ".mp3")
+        raw_path = output_mp3_path.with_suffix(raw_ext)
+        raw_path.write_bytes(audio_bytes)
         ffmpeg_exe = get_ffmpeg_exe()
         tempo = _rate_to_tempo(rate)
         dur = _normalize_audio_with_ffmpeg(
             ffmpeg_exe=ffmpeg_exe,
-            input_path=pcm_path,
+            input_path=raw_path,
             output_path=output_mp3_path,
             tempo=tempo,
             pitch_factor=1.0,
-            raw_pcm_24k=True,
+            raw_pcm_24k=is_raw_pcm,
         )
-        pcm_path.unlink(missing_ok=True)
+        raw_path.unlink(missing_ok=True)
         events = _build_proportional_word_events(text, dur)
         return dur, events
 

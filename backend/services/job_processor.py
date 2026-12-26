@@ -200,6 +200,12 @@ async def apply_job_result(
 
     if not links_only:
         gallery_urls = normalized.get("gallery_images") or []
+        if not gallery_urls:
+            fallback_cover = normalized.get("cover_image_url") or (product.cover_image_url if product else None)
+            if fallback_cover:
+                upgraded_cover = adapter.upgrade_image_url(fallback_cover)
+                if upgraded_cover:
+                    gallery_urls = [upgraded_cover]
         await download_gallery_images(db, product, gallery_urls, project_id=job.project_id)
 
     # Sync newly fetched affiliate links to any existing projects linked to this product

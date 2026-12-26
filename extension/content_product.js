@@ -3,6 +3,21 @@
   if (window.__AVS_PRODUCT_CONTENT_INSTALLED__) return;
   window.__AVS_PRODUCT_CONTENT_INSTALLED__ = true;
 
+  let latestPdpData = null;
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || !event.data) return;
+    if (event.data.source === "AVS_PRODUCT_INTERCEPTOR" && event.data.type === "PDP_API_DATA" && event.data.pdp) {
+      const incoming = event.data.pdp;
+      latestPdpData = {
+        ...(latestPdpData || {}),
+        ...incoming,
+        images: Array.from(new Set([...(latestPdpData?.images || []), ...(incoming.images || [])])),
+        specs: { ...(latestPdpData?.specs || {}), ...(incoming.specs || {}) },
+      };
+    }
+  });
+
   function detectCaptchaOrGate() {
     const href = window.location.href.toLowerCase();
     const bodyText = (document.body && document.body.innerText) || "";
@@ -56,7 +71,7 @@
 
       if (
         imgEl.closest(
-          'footer, header, nav, [class*="footer"], [class*="payment"], [class*="bank"], [class*="installment"], [class*="spaylater"], [class*="logistics"], [class*="shipping"], [class*="voucher"], [class*="coupon"], [class*="guarantee"], [class*="rating"], [class*="review"], [class*="recommend"], [class*="seller"], [class*="shop-page"]'
+          'footer, header, nav, [class*="footer"], [class*="payment"], [class*="bank"], [class*="installment"], [class*="spaylater"], [class*="logistics"], [class*="shipping"], [class*="voucher"], [class*="coupon"], [class*="guarantee"], [class*="rating"], [class*="comment"], [class*="review"], [class*="recommend"], [class*="similar"], [class*="also-like"], [class*="shopee-item-card"], [class*="seller"], [class*="shop-page"]'
         )
       ) {
         return true;
@@ -85,10 +100,33 @@
     if (cleaned.startsWith("//")) cleaned = "https:" + cleaned;
     // Ignore tiny icons, SVGs, avatars, bank logos, or Shopee badge overlays
     if (cleaned.startsWith("data:") || cleaned.toLowerCase().includes(".svg")) return null;
+    if (!/^https?:\/\//i.test(cleaned) && !cleaned.includes("/") && !cleaned.includes(" ") && cleaned.length >= 12) {
+      cleaned = "https://down-th.img.susercontent.com/file/" + cleaned;
+    }
     if (!cleaned.includes("susercontent") && !cleaned.includes("shopee")) return null;
     cleaned = cleaned.replace(/_tn(\.[a-zA-Z0-9]+)?$/, "$1");
     if (isLikelyNonProductImage(cleaned, imgEl)) return null;
     return cleaned;
+  }
+
+  function getImageCandidateSrc(img) {
+    if (!img) return null;
+    const direct = img.currentSrc || img.getAttribute("src") || img.getAttribute("data-src");
+    if (direct && !direct.startsWith("data:")) return direct;
+    const srcset = img.getAttribute("srcset");
+    if (srcset) {
+      const first = srcset.split(",")[0]?.trim().split(/\s+/)[0];
+      if (first) return first;
+    }
+    const picture = img.closest("picture");
+    if (picture) {
+      const source = picture.querySelector("source[srcset]");
+      if (source) {
+        const s = (source.getAttribute("srcset") || "").split(",")[0]?.trim().split(/\s+/)[0];
+        if (s) return s;
+      }
+    }
+    return direct;
   }
 
   function extractFromJsonLd() {
@@ -160,25 +198,57 @@
       if (pm) price = parseFloat(pm[1]);
     }
 
-    // Gallery images (collect strictly from product gallery carousel + JSON-LD; exclude footer/payment/bank badges)
+    // Gallery images: merge (1) PDP API JSON, (2) Gallery DOM selectors, (3) Broad susercontent DOM fallback, (4) JSON-LD + og:image
     const gallerySet = new Set();
+    let apiCount = 0;
+    let domCount = 0;
+    let metaCount = 0;
+
+    if (!latestPdpData) {
+      try {
+        const raw = document.documentElement?.dataset?.avsPdpJson;
+        if (raw) latestPdpData = JSON.parse(raw);
+      } catch (_) {}
+    }
+
+    if (latestPdpData && Array.isArray(latestPdpData.images)) {
+      latestPdpData.images.forEach((raw) => {
+        const upgraded = upgradeShopeeImage(raw);
+        if (upgraded && !gallerySet.has(upgraded)) {
+          gallerySet.add(upgraded);
+          apiCount += 1;
+        }
+      });
+    }
+
     let galleryImgs = document.querySelectorAll(
       '[class*="product-briefing"] [class*="airUhU"] img, [class*="product-briefing"] [class*="j7HL5Q"] img, [class*="product-briefing"] [class*="carousel"] img, [class*="product-briefing"] [class*="slick"] img, [class*="product-briefing"] [class*="gallery"] img, [class*="product-briefing"] picture img, [data-testid*="gallery"] img, [data-sqe*="gallery"] img'
     );
     if (!galleryImgs.length) {
-      galleryImgs = document.querySelectorAll('[class*="product-briefing"] img, [class*="carousel"] img');
+      galleryImgs = document.querySelectorAll(
+        '[class*="product-briefing"] img, [class*="page-product"] [class*="carousel"] img, [class*="carousel"] img'
+      );
+    }
+    if (!galleryImgs.length) {
+      // Semantic fallback when Shopee rotates hashed class names
+      galleryImgs = document.querySelectorAll(
+        'main img[src*="susercontent"], main img[data-src*="susercontent"], main picture img, [role="main"] img[src*="susercontent"], #main img[src*="susercontent"]'
+      );
     }
     galleryImgs.forEach((img) => {
-      const src = img.getAttribute("src") || img.getAttribute("data-src");
+      const src = getImageCandidateSrc(img);
       const upgraded = upgradeShopeeImage(src, img);
-      if (upgraded) gallerySet.add(upgraded);
+      if (upgraded && !gallerySet.has(upgraded)) {
+        gallerySet.add(upgraded);
+        domCount += 1;
+      }
     });
 
     // Also scan CSS background-image URLs in Shopee product thumbnail strips
-    document.querySelectorAll('[class*="product-briefing"] [style*="background-image"]').forEach((el) => {
+    document.querySelectorAll('[class*="product-briefing"] [style*="background-image"], main [style*="background-image"]').forEach((el) => {
       if (
         el.closest(
-          'footer, [class*="payment"], [class*="bank"], [class*="installment"], [class*="logistics"], [class*="voucher"], [class*="badge"]'
+          'footer, header, nav, [class*="payment"], [class*="bank"], [class*="installment"], [class*="logistics"], [class*="voucher"], [class*="badge"], [class*="recommend"], [class*="similar"]'
         )
       ) {
         return;
@@ -187,7 +257,10 @@
       const match = bg.match(/url\(["']?(.*?)["']?\)/);
       if (match && match[1]) {
         const upgraded = upgradeShopeeImage(match[1], el.querySelector("img"));
-        if (upgraded) gallerySet.add(upgraded);
+        if (upgraded && !gallerySet.has(upgraded)) {
+          gallerySet.add(upgraded);
+          domCount += 1;
+        }
       }
     });
 
@@ -195,12 +268,24 @@
       const ldImgs = Array.isArray(ld.image) ? ld.image : [ld.image];
       ldImgs.forEach((u) => {
         const upgraded = upgradeShopeeImage(u);
-        if (upgraded) gallerySet.add(upgraded);
+        if (upgraded && !gallerySet.has(upgraded)) {
+          gallerySet.add(upgraded);
+          metaCount += 1;
+        }
       });
     }
 
-    // Description & Specs
-    const specs = {};
+    const ogImg = document.querySelector('meta[property="og:image"], meta[name="og:image"]');
+    if (ogImg) {
+      const upgraded = upgradeShopeeImage(ogImg.getAttribute("content"));
+      if (upgraded && !gallerySet.has(upgraded)) {
+        gallerySet.add(upgraded);
+        metaCount += 1;
+      }
+    }
+
+    // Description & Specs (prefer clean PDP API data when available)
+    const specs = { ...(latestPdpData?.specs || {}) };
     const specRows = document.querySelectorAll('[class*="product-detail"] [class*="dR8k32"], [class*="kIo6pj"]');
     specRows.forEach((row) => {
       const label = row.querySelector("label, [class*='oL4L0a']");
@@ -208,7 +293,7 @@
       if (label && val && label !== val) {
         const k = label.innerText.trim();
         const v = val.innerText.trim();
-        if (k && v && k !== v) specs[k] = v;
+        if (k && v && k !== v && !specs[k]) specs[k] = v;
       }
     });
 
@@ -216,26 +301,34 @@
       '[class*="product-detail"] [class*="e8lZp3"], [class*="f7AU53"], [class*="product-description"]'
     );
     const description =
+      (latestPdpData && latestPdpData.description) ||
       (descEl && descEl.innerText.trim()) ||
       (ld && ld.description) ||
       "";
 
     return {
       captcha_required: false,
-      shop_id: shopId,
-      item_id: itemId,
-      title,
+      shop_id: shopId || latestPdpData?.shop_id || null,
+      item_id: itemId || latestPdpData?.item_id || null,
+      title: title || latestPdpData?.title || "",
       price,
       price_text: priceText,
       description,
       specs,
       gallery_images: Array.from(gallerySet),
       product_url: url,
+      scrape_debug: { apiCount, domCount, metaCount },
     };
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg && msg.type === "SCRAPE_PRODUCT_PAGE") {
+      if (msg.triggerScroll) {
+        try {
+          window.scrollBy(0, 260);
+          window.scrollTo(0, 0);
+        } catch (_) {}
+      }
       sendResponse(extractProductDetails());
     }
   });

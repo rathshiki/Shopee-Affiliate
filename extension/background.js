@@ -126,20 +126,27 @@ function waitForTabComplete(tabId, timeoutMs = 20000) {
   });
 }
 
-async function scrapeProductWithRetry(tabId, maxAttempts = 8) {
+async function scrapeProductWithRetry(tabId, maxAttempts = 10) {
+  let lastRespWithTitle = null;
   for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, i === 0 ? 1500 : 1200));
+    await new Promise((r) => setTimeout(r, i === 0 ? 1800 : 1300));
     try {
-      const resp = await chrome.tabs.sendMessage(tabId, { type: "SCRAPE_PRODUCT_PAGE" });
+      const resp = await chrome.tabs.sendMessage(tabId, {
+        type: "SCRAPE_PRODUCT_PAGE",
+        triggerScroll: i === 2 || i === 5,
+      });
       if (resp) {
         if (resp.captcha_required) return resp;
-        if (resp.title && (resp.gallery_images?.length > 0 || i >= 4)) {
+        if (resp.gallery_images && resp.gallery_images.length > 0) {
           return resp;
+        }
+        if (resp.title) {
+          lastRespWithTitle = resp;
         }
       }
     } catch (_) {
       // Content script might still be initializing after redirect; inject fallback if needed
-      if (i === 2) {
+      if (i === 1 || i === 3) {
         try {
           await chrome.scripting.executeScript({
             target: { tabId },
@@ -149,7 +156,7 @@ async function scrapeProductWithRetry(tabId, maxAttempts = 8) {
       }
     }
   }
-  return null;
+  return lastRespWithTitle;
 }
 
 async function extractOfferDetailWithRetry(tabId, payload, maxAttempts = 6) {

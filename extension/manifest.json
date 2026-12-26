@@ -61,6 +61,17 @@
         "https://s.shopee.co.th/*"
       ],
       "js": [
+        "page_product_interceptor.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://shopee.co.th/*",
+        "https://s.shopee.co.th/*"
+      ],
+      "js": [
         "content_product.js"
       ],
       "run_at": "document_idle"
