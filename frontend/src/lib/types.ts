@@ -78,6 +78,11 @@ export interface StoryboardShot {
   video_motion_prompt_en: string;
 }
 
+export interface HeadlineSegment {
+  text: string;
+  duration_sec?: number | null;
+}
+
 export interface Project {
   id: number;
   product_id: number | null;
@@ -94,6 +99,8 @@ export interface Project {
   audio_mode: "auto" | "with_voiceover" | "no_voiceover" | string;
   visual_preset: string;
   scene_background: string | null;
+  headline_mode?: "per_shot" | "independent" | string;
+  independent_headlines?: HeadlineSegment[] | null;
   custom_script: string | null;
   voiceover_recommendation: "with_voiceover" | "no_voiceover" | string | null;
   voiceover_reason: string | null;

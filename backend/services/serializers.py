@@ -66,6 +66,8 @@ def project_to_out(project: Project) -> ProjectOut:
         audio_mode=project.audio_mode,
         visual_preset=project.visual_preset,
         scene_background=project.scene_background,
+        headline_mode=project.headline_mode or "per_shot",
+        independent_headlines=safe_json_loads(project.independent_headlines_json, []),
         custom_script=project.custom_script,
         voiceover_recommendation=project.voiceover_recommendation,
         voiceover_reason=project.voiceover_reason,

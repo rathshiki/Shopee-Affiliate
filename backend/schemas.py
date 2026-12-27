@@ -93,6 +93,11 @@ class ProjectFromProductCreate(BaseModel):
     force_new: bool = False
 
 
+class HeadlineSegment(BaseModel):
+    text: str
+    duration_sec: Optional[float] = None
+
+
 class ProjectUpdate(BaseModel):
     name: Optional[str] = None
     affiliate_link: Optional[str] = None
@@ -102,6 +107,8 @@ class ProjectUpdate(BaseModel):
     audio_mode: Optional[str] = None
     visual_preset: Optional[str] = None
     scene_background: Optional[str] = None
+    headline_mode: Optional[str] = None  # "per_shot" | "independent"
+    independent_headlines: Optional[list[HeadlineSegment]] = None
     custom_script: Optional[str] = None
     storyboard_3shot: Optional[list[dict[str, Any]]] = None
     storyboard_multishot: Optional[list[dict[str, Any]]] = None
@@ -151,6 +158,8 @@ class ProjectOut(BaseModel):
     audio_mode: str
     visual_preset: str
     scene_background: Optional[str] = None
+    headline_mode: str = "per_shot"
+    independent_headlines: Optional[list[dict[str, Any]]] = None
     custom_script: Optional[str] = None
     voiceover_recommendation: Optional[str] = None
     voiceover_reason: Optional[str] = None
@@ -360,6 +369,9 @@ class RenderVideoRequest(BaseModel):
     bgm_volume: float = 0.18
     include_headline: bool = True
     headline_position: str = "top"  # "top" | "bottom_mid"
+    headline_mode: str = "per_shot"  # "per_shot" | "independent"
+    independent_headlines: Optional[list[HeadlineSegment]] = None
+    sync_duration_to_voiceover: bool = True
     include_subtitles: bool = True
     include_voiceover: bool = True
     keep_original_audio: bool = False

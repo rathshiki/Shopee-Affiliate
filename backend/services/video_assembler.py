@@ -235,6 +235,106 @@ def _build_ass_style_line(
     )
 
 
+def _compute_headline_timings(
+    shots: list[dict[str, Any]],
+    effective_durs: list[float],
+    total_duration: float,
+    headline_mode: str = "per_shot",
+    independent_headlines: Optional[list[dict[str, Any]]] = None,
+) -> list[tuple[float, float, str]]:
+    """Compute (start_sec, end_sec, text) intervals for Headline overlays."""
+    clean_indep: list[tuple[str, Optional[float]]] = []
+    if headline_mode == "independent" and independent_headlines:
+        for item in independent_headlines:
+            if not isinstance(item, dict):
+                continue
+            txt = str(item.get("text") or "").strip()
+            if not txt:
+                continue
+            raw_d = item.get("duration_sec")
+            d_val: Optional[float] = None
+            if raw_d is not None:
+                try:
+                    parsed = float(raw_d)
+                    if parsed > 0:
+                        d_val = parsed
+                except (TypeError, ValueError):
+                    d_val = None
+            clean_indep.append((txt, d_val))
+
+    if headline_mode == "independent" and clean_indep:
+        fixed_sum = sum(d for _, d in clean_indep if d is not None)
+        auto_count = sum(1 for _, d in clean_indep if d is None)
+        auto_dur = (
+            max(1.0, (max(total_duration, fixed_sum + auto_count) - fixed_sum) / auto_count)
+            if auto_count > 0
+            else 0.0
+        )
+        timings: list[tuple[float, float, str]] = []
+        cursor = 0.0
+        for idx, (txt, d_opt) in enumerate(clean_indep):
+            dur = d_opt if d_opt is not None else auto_dur
+            t0 = cursor
+            t1 = cursor + dur
+            if idx == len(clean_indep) - 1 and auto_count > 0:
+                t1 = max(t0 + 0.5, total_duration)
+            if t0 >= total_duration and auto_count == 0:
+                break
+            timings.append((t0, min(t1, max(total_duration, t1)) if auto_count == 0 else t1, txt))
+            cursor = t1
+        return timings
+
+    # Default: per-shot headlines
+    timings = []
+    cursor = 0.0
+    for idx, s in enumerate(shots):
+        dur = effective_durs[idx] if idx < len(effective_durs) else max(1.0, float(s.get("duration_sec") or 3.5))
+        hl = str(s.get("on_screen_text_th") or "").strip()
+        if hl:
+            timings.append((cursor, cursor + dur, hl))
+        cursor += dur
+    return timings
+
+
+def _resolve_effective_shot_durations(
+    shots: list[dict[str, Any]],
+    probed_video_durs: dict[int, float],
+    vo_dur: float,
+    include_voiceover: bool,
+    sync_duration_to_voiceover: bool,
+) -> tuple[list[float], float]:
+    """Ensure total timeline covers full voiceover duration when sync_duration_to_voiceover=True."""
+    eff = [max(1.0, float(s.get("duration_sec") or 3.5)) for s in shots]
+    if not eff:
+        return eff, 0.0
+
+    base_total = sum(eff)
+    if include_voiceover and sync_duration_to_voiceover and vo_dur > 0:
+        target_total = max(base_total, vo_dur + 0.35)
+        deficit = target_total - base_total
+        if deficit > 0.05:
+            if len(eff) == 1:
+                eff[0] += deficit
+            else:
+                # First utilize unused natural footage of uploaded clips before holding/looping
+                for idx, s in enumerate(shots):
+                    shot_num = int(s.get("shot_number") or (idx + 1))
+                    src_dur = probed_video_durs.get(shot_num, 0.0)
+                    slack = max(0.0, src_dur - eff[idx])
+                    if slack > 0:
+                        add = min(slack, deficit)
+                        eff[idx] += add
+                        deficit -= add
+                        if deficit <= 0.01:
+                            break
+                if deficit > 0.05:
+                    per_shot = deficit / len(eff)
+                    for idx in range(len(eff)):
+                        eff[idx] += per_shot
+
+    return eff, sum(eff)
+
+
 def build_ass_subtitle_file(
     ass_path: Path,
     fonts_dir: Path,
@@ -245,6 +345,10 @@ def build_ass_subtitle_file(
     include_subtitles: bool,
     headline_style: Optional[dict[str, Any]] = None,
     subtitle_style: Optional[dict[str, Any]] = None,
+    effective_durs: Optional[list[float]] = None,
+    total_duration: Optional[float] = None,
+    headline_mode: str = "per_shot",
+    independent_headlines: Optional[list[dict[str, Any]]] = None,
 ) -> bool:
     """Generate unified .ass file with customizable Headline & Subtitle styles on 1080x1920 PlayRes."""
     fallback_font = _copy_all_thai_fonts(fonts_dir)
@@ -281,16 +385,20 @@ def build_ass_subtitle_file(
 
     dialogues: list[str] = []
 
+    durs = effective_durs or [max(1.0, float(s.get("duration_sec") or 3.5)) for s in shots]
+    tot_dur = float(total_duration) if total_duration is not None else sum(durs)
+
     if include_headline:
-        cursor = 0.0
-        for s in shots:
-            dur = max(1.0, float(s.get("duration_sec") or 3.5))
-            hl = str(s.get("on_screen_text_th") or "").strip()
-            if hl:
-                t0 = _format_ass_time(cursor)
-                t1 = _format_ass_time(cursor + dur)
-                dialogues.append(f"Dialogue: 1,{t0},{t1},Headline,,0,0,0,,{_escape_ass_text(hl)}")
-            cursor += dur
+        for h_start, h_end, h_txt in _compute_headline_timings(
+            shots=shots,
+            effective_durs=durs,
+            total_duration=tot_dur,
+            headline_mode=headline_mode,
+            independent_headlines=independent_headlines,
+        ):
+            t0 = _format_ass_time(h_start)
+            t1 = _format_ass_time(h_end)
+            dialogues.append(f"Dialogue: 1,{t0},{t1},Headline,,0,0,0,,{_escape_ass_text(h_txt)}")
 
     if include_subtitles and srt_content:
         for cue in _parse_srt_cues(srt_content):
@@ -362,35 +470,65 @@ def _assemble_video_sync(
     output_mp4_path: Path,
     headline_style: Optional[dict[str, Any]] = None,
     subtitle_style: Optional[dict[str, Any]] = None,
+    headline_mode: str = "per_shot",
+    independent_headlines: Optional[list[dict[str, Any]]] = None,
+    sync_duration_to_voiceover: bool = True,
 ) -> dict[str, Any]:
     ffmpeg_exe = get_ffmpeg_exe()
     work_dir = Path(tempfile.mkdtemp(prefix=f"avs_render_p{project_id}_"))
 
     try:
+        probed_meta: dict[int, tuple[float, bool]] = {}
+        probed_video_durs: dict[int, float] = {}
+        for idx, shot in enumerate(shots, start=1):
+            shot_num = int(shot.get("shot_number") or idx)
+            vid_path = shot_videos.get(shot_num)
+            if vid_path and vid_path.exists():
+                src_dur, has_audio = _probe_media(ffmpeg_exe, vid_path)
+                probed_meta[shot_num] = (src_dur, has_audio)
+                probed_video_durs[shot_num] = src_dur
+
+        vo_dur = 0.0
+        if include_voiceover and voiceover_path and voiceover_path.exists():
+            vo_dur, _ = _probe_media(ffmpeg_exe, voiceover_path)
+
+        effective_durs, total_duration = _resolve_effective_shot_durations(
+            shots=shots,
+            probed_video_durs=probed_video_durs,
+            vo_dur=vo_dur,
+            include_voiceover=include_voiceover,
+            sync_duration_to_voiceover=sync_duration_to_voiceover,
+        )
+
         norm_clips: list[Path] = []
-        total_duration = 0.0
 
         for idx, shot in enumerate(shots, start=1):
             shot_num = int(shot.get("shot_number") or idx)
-            dur = max(1.0, float(shot.get("duration_sec") or 3.5))
-            total_duration += dur
+            dur = effective_durs[idx - 1]
             clip_out = work_dir / f"norm_{idx:02d}.mp4"
 
             vid_path = shot_videos.get(shot_num)
             img_path = shot_keyframes.get(shot_num) or hero_fallback
 
             if vid_path and vid_path.exists():
-                src_dur, has_audio = _probe_media(ffmpeg_exe, vid_path)
+                src_dur, has_audio = probed_meta.get(shot_num) or _probe_media(ffmpeg_exe, vid_path)
                 vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1,format=yuv420p"
+                vid_input_args: list[str] = []
                 if src_dur > 0 and src_dur < dur:
-                    pad_sec = max(0.1, dur - src_dur + 0.1)
-                    vf = f"{vf},tpad=stop_mode=clone:stop_duration={pad_sec:.2f}"
+                    gap = dur - src_dur
+                    if gap > 1.5:
+                        # Loop short clip cleanly when extended to fit a longer continuous voiceover
+                        vid_input_args = ["-stream_loop", "-1"]
+                    else:
+                        pad_sec = max(0.1, gap + 0.1)
+                        vf = f"{vf},tpad=stop_mode=clone:stop_duration={pad_sec:.2f}"
 
                 if keep_original_audio and has_audio:
                     vol = max(0.0, min(1.5, float(original_audio_volume)))
                     _run_ffmpeg(
                         ffmpeg_exe,
                         [
+                            *vid_input_args,
                             "-i", str(vid_path),
                             "-t", f"{dur:.3f}",
                             "-vf", vf,
@@ -404,6 +542,7 @@ def _assemble_video_sync(
                     _run_ffmpeg(
                         ffmpeg_exe,
                         [
+                            *vid_input_args,
                             "-i", str(vid_path),
                             "-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=r=44100:cl=stereo",
                             "-t", f"{dur:.3f}",
@@ -477,6 +616,10 @@ def _assemble_video_sync(
             include_subtitles=include_subtitles,
             headline_style=headline_style,
             subtitle_style=subtitle_style,
+            effective_durs=effective_durs,
+            total_duration=total_duration,
+            headline_mode=headline_mode,
+            independent_headlines=independent_headlines,
         )
 
         # 4. Mix audio (base + optional voiceover + optional looped BGM with 1.5s fade-out) & burn ASS
@@ -569,6 +712,9 @@ async def render_project_video(
     original_audio_volume: float = 0.25,
     headline_style: Optional[dict[str, Any]] = None,
     subtitle_style: Optional[dict[str, Any]] = None,
+    headline_mode: str = "per_shot",
+    independent_headlines: Optional[list[dict[str, Any]]] = None,
+    sync_duration_to_voiceover: bool = True,
 ) -> dict[str, Any]:
     if shot_mode not in ("3shot", "multishot"):
         raise ValueError("shot_mode must be '3shot' or 'multishot'")
@@ -641,6 +787,14 @@ async def render_project_video(
         flush=True,
     )
 
+    effective_hl_mode = headline_mode or getattr(project, "headline_mode", None) or "per_shot"
+    effective_indep_hl = independent_headlines
+    if effective_indep_hl is None and getattr(project, "independent_headlines_json", None):
+        try:
+            effective_indep_hl = json.loads(project.independent_headlines_json or "[]")
+        except Exception:
+            effective_indep_hl = []
+
     stats = await asyncio.to_thread(
         _assemble_video_sync,
         project.id,
@@ -662,6 +816,9 @@ async def render_project_video(
         out_path,
         headline_style,
         subtitle_style,
+        effective_hl_mode,
+        effective_indep_hl,
+        sync_duration_to_voiceover,
     )
 
     public_url = f"/storage/projects/{proj_folder_name}/05_final_video/{out_filename}"

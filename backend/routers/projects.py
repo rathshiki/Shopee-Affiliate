@@ -289,6 +289,15 @@ def update_project(project_id: int, req: ProjectUpdate, db: Session = Depends(ge
         project.visual_preset = req.visual_preset
     if req.scene_background is not None:
         project.scene_background = req.scene_background.strip() or None
+    if req.headline_mode is not None:
+        project.headline_mode = (
+            req.headline_mode if req.headline_mode in ("per_shot", "independent") else "per_shot"
+        )
+    if req.independent_headlines is not None:
+        project.independent_headlines_json = json.dumps(
+            [h.model_dump() for h in req.independent_headlines],
+            ensure_ascii=False,
+        )
     if req.custom_script is not None:
         project.custom_script = req.custom_script
     if req.storyboard_3shot is not None:
@@ -1352,6 +1361,11 @@ async def trigger_render_video(
             bgm_volume=req.bgm_volume,
             include_headline=req.include_headline,
             headline_position=req.headline_position,
+            headline_mode=req.headline_mode,
+            independent_headlines=[h.model_dump() for h in req.independent_headlines]
+            if req.independent_headlines is not None
+            else None,
+            sync_duration_to_voiceover=req.sync_duration_to_voiceover,
             include_subtitles=req.include_subtitles,
             include_voiceover=req.include_voiceover,
             keep_original_audio=req.keep_original_audio,

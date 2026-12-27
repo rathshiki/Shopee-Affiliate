@@ -6,6 +6,7 @@ import type {
   ExtensionJob,
   ExtensionStatus,
   FontItem,
+  HeadlineSegment,
   OpenFolderResult,
   PrepareTTSScriptResult,
   Product,
@@ -183,6 +184,8 @@ export async function updateProject(
       | "audio_mode"
       | "visual_preset"
       | "scene_background"
+      | "headline_mode"
+      | "independent_headlines"
       | "custom_script"
       | "storyboard_3shot"
       | "storyboard_multishot"
@@ -574,6 +577,9 @@ export async function renderProjectVideo(
     bgm_volume: number;
     include_headline: boolean;
     headline_position: "top" | "bottom_mid";
+    headline_mode?: "per_shot" | "independent";
+    independent_headlines?: HeadlineSegment[];
+    sync_duration_to_voiceover?: boolean;
     include_subtitles: boolean;
     include_voiceover: boolean;
     keep_original_audio: boolean;

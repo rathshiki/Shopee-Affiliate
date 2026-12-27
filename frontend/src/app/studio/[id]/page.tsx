@@ -98,6 +98,7 @@ import type {
   ExportPackResult,
   ExtensionJob,
   FontItem,
+  HeadlineSegment,
   ProductAsset,
   Project,
   RenderVideoResult,
@@ -155,6 +156,9 @@ interface StudioUndoSnapshot {
   bgmVolume: number;
   includeHeadline: boolean;
   headlinePosition: "top" | "bottom_mid";
+  headlineMode: "per_shot" | "independent";
+  independentHeadlines: HeadlineSegment[];
+  syncDurationToVoiceover: boolean;
   includeSubtitles: boolean;
   includeVoiceover: boolean;
   keepOriginalAudio: boolean;
@@ -250,6 +254,9 @@ export default function StudioProjectPage() {
   const [bgmVolume, setBgmVolume] = useState<number>(0.18);
   const [includeHeadline, setIncludeHeadline] = useState<boolean>(true);
   const [headlinePosition, setHeadlinePosition] = useState<"top" | "bottom_mid">("top");
+  const [headlineMode, setHeadlineMode] = useState<"per_shot" | "independent">("per_shot");
+  const [independentHeadlines, setIndependentHeadlines] = useState<HeadlineSegment[]>([]);
+  const [syncDurationToVoiceover, setSyncDurationToVoiceover] = useState<boolean>(true);
   const [includeSubtitles, setIncludeSubtitles] = useState<boolean>(true);
   const [includeVoiceover, setIncludeVoiceover] = useState<boolean>(true);
   const [keepOriginalAudio, setKeepOriginalAudio] = useState<boolean>(false);
@@ -330,6 +337,9 @@ export default function StudioProjectPage() {
       bgmVolume,
       includeHeadline,
       headlinePosition,
+      headlineMode,
+      independentHeadlines: JSON.parse(JSON.stringify(independentHeadlines)),
+      syncDurationToVoiceover,
       includeSubtitles,
       includeVoiceover,
       keepOriginalAudio,
@@ -353,6 +363,9 @@ export default function StudioProjectPage() {
       bgmVolume,
       includeHeadline,
       headlinePosition,
+      headlineMode,
+      independentHeadlines,
+      syncDurationToVoiceover,
       includeSubtitles,
       includeVoiceover,
       keepOriginalAudio,
@@ -405,6 +418,9 @@ export default function StudioProjectPage() {
       setBgmVolume(target.bgmVolume);
       setIncludeHeadline(target.includeHeadline);
       setHeadlinePosition(target.headlinePosition);
+      setHeadlineMode(target.headlineMode);
+      setIndependentHeadlines(JSON.parse(JSON.stringify(target.independentHeadlines)));
+      setSyncDurationToVoiceover(target.syncDurationToVoiceover);
       setIncludeSubtitles(target.includeSubtitles);
       setIncludeVoiceover(target.includeVoiceover);
       setKeepOriginalAudio(target.keepOriginalAudio);
@@ -434,6 +450,8 @@ export default function StudioProjectPage() {
             audio_mode: target.audioMode,
             visual_preset: target.visualPreset,
             scene_background: target.sceneBackground,
+            headline_mode: target.headlineMode,
+            independent_headlines: target.independentHeadlines,
             custom_script: target.customScript,
             storyboard_3shot: target.shots3,
             storyboard_multishot: target.shotsMulti,
@@ -553,6 +571,10 @@ export default function StudioProjectPage() {
       data.scene_background || data.research_summary?.recommended_scene_background || ""
     );
     setSceneBgReason(data.research_summary?.recommended_scene_background_reason || null);
+    setHeadlineMode(data.headline_mode === "independent" ? "independent" : "per_shot");
+    setIndependentHeadlines(
+      Array.isArray(data.independent_headlines) ? data.independent_headlines : []
+    );
     const loadedScript = data.custom_script || "";
     lastSavedCustomScriptRef.current = loadedScript;
     setCustomScript(loadedScript);
@@ -749,6 +771,8 @@ export default function StudioProjectPage() {
       audio_mode: audioMode,
       visual_preset: visualPreset,
       scene_background: sceneBackground,
+      headline_mode: headlineMode,
+      independent_headlines: independentHeadlines,
       custom_script: customScript,
       storyboard_3shot: shots3.length > 0 ? shots3 : undefined,
       storyboard_multishot: shotsMulti.length > 0 ? shotsMulti : undefined,
@@ -768,6 +792,8 @@ export default function StudioProjectPage() {
         audio_mode: audioMode,
         visual_preset: visualPreset,
         scene_background: sceneBackground,
+        headline_mode: headlineMode,
+        independent_headlines: independentHeadlines,
         custom_script: customScript,
         storyboard_3shot: shots3.length > 0 ? shots3 : undefined,
         storyboard_multishot: shotsMulti.length > 0 ? shotsMulti : undefined,
@@ -1456,6 +1482,9 @@ export default function StudioProjectPage() {
         bgm_volume: bgmVolume,
         include_headline: includeHeadline,
         headline_position: headlinePosition,
+        headline_mode: headlineMode,
+        independent_headlines: independentHeadlines.filter((h) => h.text.trim().length > 0),
+        sync_duration_to_voiceover: syncDurationToVoiceover,
         include_subtitles: includeSubtitles,
         include_voiceover: includeVoiceover,
         keep_original_audio: keepOriginalAudio,
@@ -1478,6 +1507,136 @@ export default function StudioProjectPage() {
       setBusyAction(null);
       setProgressStep(null);
     }
+  }
+
+  function handleSeedHeadlinesFromShots() {
+    const src = activeShots
+      .map((s) => (s.on_screen_text_th || "").trim())
+      .filter(Boolean)
+      .map((text) => ({ text, duration_sec: null }));
+    if (src.length === 0) {
+      setToast("ยังไม่มีคำพาดหัวใน Shot ที่จะดึงมา");
+      return;
+    }
+    setIndependentHeadlines(src);
+    setHeadlineMode("independent");
+    setToast(`ดึงคำพาดหัว ${src.length} ข้อความมาเป็นชุดเปลี่ยนอิสระแล้ว`);
+  }
+
+  function handleSeedHeadlinesFromScript() {
+    const rawLines = (
+      ttsSentences.length > 0
+        ? ttsSentences.map((s) => s.text)
+        : customScript.split(/\r?\n+/)
+    )
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (rawLines.length === 0) {
+      setToast("กรุณาใส่บทพากย์หรือประโยคพากย์ก่อนดึงมาสร้างคำพาดหัว");
+      return;
+    }
+    setIndependentHeadlines(rawLines.map((text) => ({ text, duration_sec: null })));
+    setHeadlineMode("independent");
+    setToast(`สร้างชุดคำพาดหัวอิสระ ${rawLines.length} ช่วงจากบทพูดแล้ว`);
+  }
+
+  async function handleCollapseToOneTake() {
+    if (!project || activeShots.length <= 1) return;
+    pushManualUndoCheckpoint("ก่อนรวมเหลือ 1 ช็อต (One-Take)");
+    const collectedHeadlines = activeShots
+      .map((s) => (s.on_screen_text_th || "").trim())
+      .filter(Boolean)
+      .map((text) => ({ text, duration_sec: null }));
+    const combinedScript = activeShots
+      .map((s) => (s.thai_script_line || "").trim())
+      .filter(Boolean)
+      .join("\n");
+    const totalDur = Math.max(
+      4,
+      Math.round(activeShots.reduce((acc, s) => acc + Math.max(1, s.duration_sec || 3.5), 0))
+    );
+
+    const firstShot = {
+      ...activeShots[0],
+      shot_number: 1,
+      shot_role: "One-Take Full Clip",
+      duration_sec: totalDur,
+      thai_script_line: combinedScript || activeShots[0].thai_script_line || "",
+    };
+
+    const nextShots3 = activeBoardTab === "3shot" ? [firstShot] : shots3;
+    const nextShotsMulti = activeBoardTab === "multishot" ? [firstShot] : shotsMulti;
+    const nextScript = customScript.trim() ? customScript : combinedScript;
+    const nextIndep =
+      independentHeadlines.length > 0 ? independentHeadlines : collectedHeadlines;
+
+    if (activeBoardTab === "3shot") setShots3([firstShot]);
+    else setShotsMulti([firstShot]);
+    if (nextScript && !customScript.trim()) setCustomScript(nextScript);
+    if (nextIndep.length > 0) setIndependentHeadlines(nextIndep);
+    setHeadlineMode("independent");
+    setTtsMode("custom");
+
+    try {
+      const updated = await updateProject(project.id, {
+        custom_script: nextScript,
+        headline_mode: "independent",
+        independent_headlines: nextIndep,
+        storyboard_3shot: nextShots3.length > 0 ? nextShots3 : undefined,
+        storyboard_multishot: nextShotsMulti.length > 0 ? nextShotsMulti : undefined,
+      });
+      syncStateFromProject(updated);
+      setToast("รวมเหลือ 1 Shot (One-Take) พร้อมย้ายคำพาดหัวเป็นชุดเปลี่ยนอิสระแล้ว!");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "รวมช็อตไม่สำเร็จ");
+    }
+  }
+
+  function formatSrtTime(sec: number): string {
+    const msTotal = Math.max(0, Math.round(sec * 1000));
+    const h = Math.floor(msTotal / 3600000);
+    const m = Math.floor((msTotal % 3600000) / 60000);
+    const s = Math.floor((msTotal % 60000) / 1000);
+    const ms = msTotal % 1000;
+    const pad = (n: number, w = 2) => String(n).padStart(w, "0");
+    return `${pad(h)}:${pad(m)}:${pad(s)},${pad(ms, 3)}`;
+  }
+
+  async function handleGenerateTimedSrtWithoutAudio() {
+    const lines = (
+      ttsSentences.length > 0
+        ? ttsSentences.map((s) => s.text)
+        : customScript.trim()
+        ? customScript.split(/\r?\n+/)
+        : independentHeadlines.map((h) => h.text)
+    )
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (lines.length === 0) {
+      setErrorMsg("ยังไม่มีข้อความ — กรุณาพิมพ์ประโยคในบทพากย์หรือ Custom Script ก่อนสร้าง .srt");
+      return;
+    }
+
+    const totalDur = Math.max(
+      lines.length * 2.0,
+      activeShots.reduce((acc, s) => acc + Math.max(1, s.duration_sec || 3.5), 0) || 12
+    );
+    const slice = totalDur / lines.length;
+    const blocks = lines.map((line, i) => {
+      const t0 = formatSrtTime(i * slice);
+      const t1 = formatSrtTime((i + 1) * slice);
+      return `${i + 1}\n${t0} --> ${t1}\n${line}\n`;
+    });
+    const newSrt = blocks.join("\n");
+    setSrtDraft(newSrt);
+    if (project) {
+      try {
+        const updated = await updateProjectSrt(project.id, newSrt);
+        syncStateFromProject(updated);
+      } catch {}
+    }
+    setToast(`สร้างซับ .srt อัตโนมัติ ${lines.length} ช่วง (เฉลี่ยช่วงละ ${slice.toFixed(1)} วิ) เรียบร้อยแล้ว`);
   }
 
   function getRefFilenames(): string[] {
@@ -3137,6 +3296,18 @@ export default function StudioProjectPage() {
                     <Eye className="h-3.5 w-3.5" />
                     Safe Zone 9:16
                   </button>
+                  {activeShots.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCollapseToOneTake()}
+                      disabled={saving || isPipelineBusy}
+                      title="เหลือ Shot 1 ช็อตเดียวสำหรับถ่าย/เจนคลิปยาว แต่ยังคงคำพาดหัวเปลี่ยนไปเรื่อยๆ และพากย์เสียงยาวตลอดคลิปได้"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-3 py-2 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25 disabled:opacity-50"
+                    >
+                      <Film className="h-3.5 w-3.5" />
+                      รวมเหลือ 1 ช็อต (One-Take)
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleSaveSettings}
@@ -3791,7 +3962,7 @@ export default function StudioProjectPage() {
                 >
                   <option value="3shot">บทจาก 3-Shot</option>
                   <option value="multishot">บทจาก Multi-Shot</option>
-                  <option value="custom">บทจาก Custom Script</option>
+                  <option value="custom">บทพากย์อิสระทั้งคลิป (Custom Script — ไม่อิงจำนวนช็อต)</option>
                 </select>
               </div>
 
@@ -4038,24 +4209,35 @@ export default function StudioProjectPage() {
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-[#0b1120] p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
                   <FileText className="h-3.5 w-3.5 text-sky-400" />
                   ตัวแก้ไขซับไตเติ้ล (.srt • UTF-8 with BOM)
                 </label>
-                <button
-                  type="button"
-                  onClick={handleSaveSrt}
-                  disabled={busyAction === "save_srt" || !srtDraft}
-                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
-                >
-                  {busyAction === "save_srt" ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Save className="h-3 w-3" />
-                  )}
-                  บันทึก .srt
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateTimedSrtWithoutAudio()}
+                    title="สร้างซับเปลี่ยนไปเรื่อยๆ ตามความยาวคลิป (เหมาะกับโหมดไม่ใส่เสียงพากย์ หรือจะแก้เวลาเอง)"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-500/50"
+                  >
+                    <Wand2 className="h-3 w-3 text-sky-400" />
+                    สร้างซับ .srt แบบไม่มีเสียงพากย์
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveSrt}
+                    disabled={busyAction === "save_srt" || !srtDraft}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    {busyAction === "save_srt" ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Save className="h-3 w-3" />
+                    )}
+                    บันทึก .srt
+                  </button>
+                </div>
               </div>
               <textarea
                 rows={7}
@@ -4233,7 +4415,12 @@ export default function StudioProjectPage() {
                 includeSubtitles={includeSubtitles}
                 previewImageUrl={previewBgImg}
                 previewVideoUrl={previewBgVideo}
-                sampleHeadline={activeShots[0]?.on_screen_text_th}
+                sampleHeadline={
+                  headlineMode === "independent"
+                    ? independentHeadlines.find((h) => h.text.trim())?.text ||
+                      activeShots[0]?.on_screen_text_th
+                    : activeShots[0]?.on_screen_text_th
+                }
                 sampleSubtitle={firstSrtLine}
               />
 
@@ -4342,13 +4529,133 @@ export default function StudioProjectPage() {
                           </select>
                         </div>
                       )}
-                      <div className="pl-6">
-                        <span
-                          className="inline-block rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-[#FACC15]"
-                          style={{ textShadow: "0 1px 3px #000, 1px 1px 0 #000, -1px -1px 0 #000" }}
-                        >
-                          ตัวอย่างพาดหัวสีเหลือง (#FACC15 ขอบดำ)
-                        </span>
+                      <div className="space-y-2 rounded-lg border border-slate-800/80 bg-[#070b14]/70 p-2.5">
+                        <div className="text-[11px] font-medium text-slate-300">
+                          โหมดจังหวะคำพาดหัว:
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setHeadlineMode("per_shot")}
+                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                              headlineMode === "per_shot"
+                                ? "border-amber-400 bg-amber-400/15 text-amber-200"
+                                : "border-slate-700 bg-[#0b1120] text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            ตามแต่ละ Shot
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeadlineMode("independent");
+                              if (independentHeadlines.length === 0) {
+                                handleSeedHeadlinesFromShots();
+                              }
+                            }}
+                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                              headlineMode === "independent"
+                                ? "border-fuchsia-400 bg-fuchsia-500/20 text-fuchsia-200"
+                                : "border-slate-700 bg-[#0b1120] text-slate-400 hover:text-white"
+                            }`}
+                          >
+                            อิสระ (เปลี่ยนเรื่อยๆ)
+                          </button>
+                        </div>
+
+                        {headlineMode === "independent" && (
+                          <div className="space-y-2 pt-1.5 border-t border-slate-800/80">
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+                              <span>ไม่ต้องอิงจำนวนคลิป (เว้นเวลา = แบ่งเท่าๆ กันทั้งคลิป)</span>
+                              <div className="flex flex-wrap gap-1">
+                                <button
+                                  type="button"
+                                  onClick={handleSeedHeadlinesFromShots}
+                                  className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-amber-200 hover:border-amber-400"
+                                >
+                                  ดึงจากทุก Shot
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleSeedHeadlinesFromScript}
+                                  className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-sky-200 hover:border-sky-400"
+                                >
+                                  ดึงจากบทพากย์
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                              {independentHeadlines.map((h, hIdx) => (
+                                <div key={hIdx} className="flex items-center gap-1.5">
+                                  <span className="w-5 shrink-0 text-center text-[10px] font-bold text-fuchsia-300">
+                                    #{hIdx + 1}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={h.text}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setIndependentHeadlines((prev) =>
+                                        prev.map((item, idx) =>
+                                          idx === hIdx ? { ...item, text: val } : item
+                                        )
+                                      );
+                                    }}
+                                    placeholder="ข้อความพาดหัว..."
+                                    className="flex-1 rounded-md border border-slate-700 bg-[#0b1120] px-2 py-1 text-[11px] text-white focus:border-fuchsia-400 focus:outline-none"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0.5}
+                                    max={60}
+                                    step={0.5}
+                                    value={h.duration_sec ?? ""}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      const num = raw === "" ? null : parseFloat(raw);
+                                      setIndependentHeadlines((prev) =>
+                                        prev.map((item, idx) =>
+                                          idx === hIdx
+                                            ? { ...item, duration_sec: Number.isNaN(num) ? null : num }
+                                            : item
+                                        )
+                                      );
+                                    }}
+                                    placeholder="อัตโนมัติ"
+                                    title="เวลาแสดง (วินาที) — ปล่อยว่างเพื่อให้ระบบแบ่งเวลาเท่าๆ กันตลอดคลิป"
+                                    className="w-16 rounded-md border border-slate-700 bg-[#0b1120] px-1.5 py-1 text-center text-[10px] text-slate-200 focus:border-fuchsia-400 focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setIndependentHeadlines((prev) =>
+                                        prev.filter((_, idx) => idx !== hIdx)
+                                      )
+                                    }
+                                    className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                                    title="ลบพาดหัวนี้"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setIndependentHeadlines((prev) => [
+                                  ...prev,
+                                  { text: "", duration_sec: null },
+                                ])
+                              }
+                              className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-fuchsia-500/40 bg-fuchsia-500/5 py-1 text-[11px] font-medium text-fuchsia-200 hover:bg-fuchsia-500/15"
+                            >
+                              <Plus className="h-3 w-3" /> เพิ่มคำพาดหัวช่วงถัดไป
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -4372,6 +4679,20 @@ export default function StudioProjectPage() {
                         />
                         ใส่เสียงพากย์ภาษาไทย (voiceover_th.mp3)
                       </label>
+
+                      {includeVoiceover && (
+                        <label className="flex cursor-pointer items-start gap-2 pl-5 text-[11px] text-emerald-200/90">
+                          <input
+                            type="checkbox"
+                            checked={syncDurationToVoiceover}
+                            onChange={(e) => setSyncDurationToVoiceover(e.target.checked)}
+                            className="mt-0.5 accent-emerald-400"
+                          />
+                          <span>
+                            ขยายความยาวคลิปให้พอดีเสียงพากย์อัตโนมัติ (มี 1 คลิปก็เล่น/วนจนจบเสียงพากย์)
+                          </span>
+                        </label>
+                      )}
 
                       <label className="flex cursor-pointer items-center gap-2 text-slate-200">
                         <input
