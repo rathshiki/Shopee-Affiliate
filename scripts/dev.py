@@ -9,7 +9,62 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _free_listening_port(port: int) -> None:
+    """Stop any leftover process listening on `port` from an earlier session."""
+    pids: set[int] = set()
+    try:
+        if os.name == "nt":
+            res = subprocess.run(
+                ["netstat", "-ano"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+            )
+            for line in (res.stdout or "").splitlines():
+                parts = line.split()
+                if len(parts) >= 5 and parts[0].upper().startswith("TCP") and parts[3].upper() == "LISTENING":
+                    local_addr = parts[1]
+                    if local_addr.endswith(f":{port}") and parts[4].isdigit():
+                        pid = int(parts[4])
+                        if pid > 0 and pid != os.getpid():
+                            pids.add(pid)
+        else:
+            res = subprocess.run(
+                ["lsof", "-ti", f"tcp:{port}"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+            )
+            for tok in (res.stdout or "").split():
+                if tok.isdigit() and int(tok) != os.getpid():
+                    pids.add(int(tok))
+    except Exception:
+        return
+
+    if not pids:
+        return
+
+    for pid in pids:
+        print(
+            f"[Affiliate Video Studio] Closing previous instance holding port {port} (PID {pid})...",
+            flush=True,
+        )
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+            else:
+                os.kill(pid, signal.SIGTERM)
+        except Exception:
+            pass
+    time.sleep(0.8)
+
+
 def main():
+    _free_listening_port(8000)
+    _free_listening_port(3000)
+
     venv_candidates = [
         ROOT / ".venv" / "Scripts" / "python.exe",
         ROOT / ".venv" / "bin" / "python3",

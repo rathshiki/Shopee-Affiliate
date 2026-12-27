@@ -4706,6 +4706,27 @@ export default function StudioProjectPage() {
                     </div>
                   </div>
 
+                  {(() => {
+                    const uploadedVideoNums = activeShots
+                      .filter((s) =>
+                        project.assets.some(
+                          (a) =>
+                            a.source_type === "shot_video" &&
+                            a.shot_mode === activeBoardTab &&
+                            a.shot_number === s.shot_number
+                        )
+                      )
+                      .map((s) => s.shot_number);
+                    if (activeShots.length > 1 && uploadedVideoNums.length === 1) {
+                      return (
+                        <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/25 px-3.5 py-2 text-[11px] text-emerald-200">
+                          ตรวจพบคลิปวิดีโอเฉพาะ <strong>Shot {uploadedVideoNums[0]}</strong> (แผนมี {activeShots.length} ช็อต) — ระบบจะนำคลิปนี้ไปเล่นต่อเนื่องทั้งวิดีโอให้อัตโนมัติโดยไม่ต้องลบ Shot ที่เหลือทิ้งครับ
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
+
                   {/* Render Button */}
                   <button
                     type="button"
@@ -4807,6 +4828,28 @@ export default function StudioProjectPage() {
                     <Link2 className="h-4 w-4 text-emerald-400" />
                     คัดลอกลิงก์ Affiliate &amp; แคปชันสำหรับลงคลิป
                   </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const lines: string[] = [];
+                      const cap = (research?.caption_th || "").trim();
+                      if (cap) {
+                        const tags = research?.hashtags?.length ? research.hashtags.join(" ") : "";
+                        lines.push(tags ? `${cap} ${tags}` : cap);
+                      }
+                      const sh = affiliateLinkShopee.trim();
+                      const fb = affiliateLinkFb.trim();
+                      const mainLink = affiliateLink.trim();
+                      if (sh) lines.push(`shopee: ${sh}`);
+                      if (fb) lines.push(`FB: ${fb}`);
+                      if (!sh && !fb && mainLink) lines.push(`shopee: ${mainLink}`);
+                      copyText(lines.join("\n"), "แคปชั่น + ลิงก์ Affiliate");
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow hover:bg-emerald-500"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    คัดลอกแคปชั่น+ลิงก์
+                  </button>
                 </div>
                 <div className="grid gap-3 md:grid-cols-2">
                   {affiliateLinkShopee && (

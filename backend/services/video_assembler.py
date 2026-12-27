@@ -492,8 +492,44 @@ def _assemble_video_sync(
         if include_voiceover and voiceover_path and voiceover_path.exists():
             vo_dur, _ = _probe_media(ffmpeg_exe, voiceover_path)
 
+        # If hero_fallback is missing from gallery/upload, fall back to first available keyframe
+        if hero_fallback is None and shot_keyframes:
+            hero_fallback = next(iter(shot_keyframes.values()))
+        video_fallback = next(iter(shot_videos.values()), None)
+
+        # Auto-detect single-clip continuous render (e.g. user uploaded 1 long video to Shot 1 without deleting Shot 2..N)
+        render_shots = list(shots)
+        if len(shots) > 1 and len(shot_videos) == 1:
+            only_num, only_vid = next(iter(shot_videos.items()))
+            other_has_keyframe = any(
+                int(s.get("shot_number") or (i + 1)) != only_num
+                and shot_keyframes.get(int(s.get("shot_number") or (i + 1))) is not None
+                for i, s in enumerate(shots)
+            )
+            only_dur = probed_video_durs.get(only_num, 0.0)
+            if not other_has_keyframe and (
+                headline_mode == "independent"
+                or hero_fallback is None
+                or (only_dur >= 8.0 and (not include_voiceover or only_dur >= vo_dur - 2.0))
+            ):
+                base_sum = sum(max(1.0, float(s.get("duration_sec") or 3.5)) for s in shots)
+                chosen_shot = next(
+                    (
+                        dict(s)
+                        for i, s in enumerate(shots)
+                        if int(s.get("shot_number") or (i + 1)) == only_num
+                    ),
+                    dict(shots[0]),
+                )
+                chosen_shot["duration_sec"] = max(base_sum, only_dur if only_dur > 0 else base_sum)
+                render_shots = [chosen_shot]
+                print(
+                    f"[Phase4][Render] Project #{project_id}: auto-collapsed to 1 continuous clip (Shot {only_num}, src_dur={only_dur:.2f}s)",
+                    flush=True,
+                )
+
         effective_durs, total_duration = _resolve_effective_shot_durations(
-            shots=shots,
+            shots=render_shots,
             probed_video_durs=probed_video_durs,
             vo_dur=vo_dur,
             include_voiceover=include_voiceover,
@@ -502,13 +538,15 @@ def _assemble_video_sync(
 
         norm_clips: list[Path] = []
 
-        for idx, shot in enumerate(shots, start=1):
+        for idx, shot in enumerate(render_shots, start=1):
             shot_num = int(shot.get("shot_number") or idx)
             dur = effective_durs[idx - 1]
             clip_out = work_dir / f"norm_{idx:02d}.mp4"
 
             vid_path = shot_videos.get(shot_num)
             img_path = shot_keyframes.get(shot_num) or hero_fallback
+            if (not vid_path or not vid_path.exists()) and (not img_path or not img_path.exists()):
+                vid_path = video_fallback
 
             if vid_path and vid_path.exists():
                 src_dur, has_audio = probed_meta.get(shot_num) or _probe_media(ffmpeg_exe, vid_path)
@@ -609,7 +647,7 @@ def _assemble_video_sync(
         has_ass = build_ass_subtitle_file(
             ass_path=ass_file,
             fonts_dir=fonts_dir,
-            shots=shots,
+            shots=render_shots,
             srt_content=srt_content,
             include_headline=include_headline,
             headline_position=headline_position,
